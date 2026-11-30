@@ -5,7 +5,11 @@
                 class="absolute z-[9998] flex h-screen w-full flex-col items-center justify-center gap-4"
                 data-tauri-drag-region
             >
-                <img class="app-logo" src="@/assets/branding/starryisle.png" alt="StarryIsle Launcher" />
+                <img
+                    class="app-logo"
+                    src="@/assets/branding/starryisle.png"
+                    alt="StarryIsle Launcher"
+                />
                 <ProgressBar
                     class="max-w-xs"
                     :progress="Math.min(loadingProgress, 100)"
