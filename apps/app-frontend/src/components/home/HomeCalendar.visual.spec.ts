@@ -144,10 +144,12 @@ it('switches tooltip ownership between dates and cleans up on period change and 
         trigger.focus()
         await waitFor(() => tip()?.parentElement?.dataset.state === 'open')
     }
-    const oldText = tip()!.textContent
     const next = dateKeys()[1].element as HTMLButtonElement
     next.focus()
-    await waitFor(() => !!tip() && tip()!.textContent !== oldText)
+    // Two empty days render the same text, so waiting for the text to change can never
+    // pass on them. What this test is named for is the tooltip changing hands, which the
+    // described-by reference records.
+    await waitFor(() => !!tip() && next.getAttribute('aria-describedby') === tip()!.id)
     expect(trigger.hasAttribute('aria-describedby')).toBe(false)
     expect(next.getAttribute('aria-describedby')).toBe(tip()!.id)
     wrapper
