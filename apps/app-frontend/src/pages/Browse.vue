@@ -1956,6 +1956,28 @@ const searchState = useBrowseSearch({
     displayMode,
 })
 
+const browseContextKey = computed(() =>
+    JSON.stringify([route.params.projectType, route.query.i, route.query.from, route.query.source]),
+)
+const initialSearchDraft = ref<string | null>(null)
+watch(
+    browseContextKey,
+    () => {
+        initialSearchDraft.value = null
+    },
+    { flush: 'sync' },
+)
+const searchQuery = computed({
+    get: () =>
+        browseInitialized.value
+            ? searchState.query.value
+            : (initialSearchDraft.value ?? String(route.query.q ?? '')),
+    set: (value: string) => {
+        if (browseInitialized.value) searchState.query.value = value
+        else initialSearchDraft.value = value
+    },
+})
+
 function restoreBrowseReturnPage() {
     if (!browseReturnSnapshot || !Number.isInteger(browseReturnSnapshot.state.currentPage)) return
 
@@ -2229,14 +2251,7 @@ async function initializeBrowse() {
     searchEnabled.value = false
     searchState.loading.value = true
     searchState.searchError.value = null
-    const contextKey = () =>
-        JSON.stringify([
-            route.params.projectType,
-            route.query.i,
-            route.query.from,
-            route.query.source,
-        ])
-    const requestedContext = contextKey()
+    const requestedContext = browseContextKey.value
     let restart = false
     initialization = (async () => {
         try {
@@ -2246,7 +2261,7 @@ async function initializeBrowse() {
                 initInstanceContext(),
             ])
             if (isUnmounted) return
-            if (contextKey() !== requestedContext) {
+            if (browseContextKey.value !== requestedContext) {
                 restart = true
                 return
             }
@@ -2271,7 +2286,7 @@ async function initializeBrowse() {
                     throw new Error('Installed content could not be loaded.')
             }
             if (isUnmounted) return
-            if (contextKey() !== requestedContext) {
+            if (browseContextKey.value !== requestedContext) {
                 restart = true
                 return
             }
@@ -2280,6 +2295,11 @@ async function initializeBrowse() {
             await nextTick()
             restoreBrowseReturnPage()
             await nextTick()
+            if (browseContextKey.value === requestedContext && initialSearchDraft.value !== null) {
+                searchState.query.value = initialSearchDraft.value
+                searchState.currentPage.value = 1
+            }
+            initialSearchDraft.value = null
             initializedFilterType = projectType.value
             initializedFilterSource = contentSource.value
             browseInitialized.value = true
@@ -2290,7 +2310,7 @@ async function initializeBrowse() {
                 pendingRouteInstanceSwitch.value = null
             }
         } catch (error) {
-            if (contextKey() !== requestedContext) {
+            if (browseContextKey.value !== requestedContext) {
                 restart = true
                 return
             }
@@ -2424,6 +2444,11 @@ provideBrowseManager({
     tags,
     projectType,
     ...searchState,
+    query: searchQuery,
+    clearSearch: () => {
+        if (browseInitialized.value) searchState.clearSearch()
+        else searchQuery.value = ''
+    },
     filtersReady,
     refreshSearch: refreshBrowse,
     advancedFiltersCollapsed,
@@ -2502,6 +2527,7 @@ provideBrowseManager({
     <div class="flex flex-col gap-3 p-6">
         <BrowsePageLayout
             v-if="!filtersReady || !isWorldMapBrowse || curseForgeCapability.configured"
+            :reserve-scroll-to-top-space="themeStore.showScrollTop"
         >
             <template #nav-tabs-actions>
                 <Button

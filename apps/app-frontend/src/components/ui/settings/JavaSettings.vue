@@ -11,7 +11,7 @@ import {
 } from '@modrinth/ui'
 import { open } from '@tauri-apps/plugin-dialog'
 import { platform } from '@tauri-apps/plugin-os'
-import { ref, watch } from 'vue'
+import { ref, shallowReactive, watch } from 'vue'
 
 import JavaArgumentsInput from '@/components/ui/JavaArgumentsInput.vue'
 import JavaSelector from '@/components/ui/JavaSelector.vue'
@@ -45,6 +45,10 @@ const messages = defineMessages({
         id: 'app.settings.java.location',
         defaultMessage: 'Java {version} location',
     },
+    resetJavaLocation: {
+        id: 'app.settings.java.reset-location',
+        defaultMessage: 'Use automatic selection',
+    },
     findJava: {
         id: 'app.settings.java.find-java',
         defaultMessage: 'Find Java',
@@ -68,6 +72,16 @@ const messages = defineMessages({
     useConsoleJava: {
         id: 'app.settings.java.use-console-java',
         defaultMessage: 'Use java instead of javaw when launching Minecraft',
+    },
+    useConsoleJavaDescription: {
+        id: 'app.settings.java.use-console-java.description',
+        defaultMessage:
+            'On Windows, java.exe can open a console window when the game starts. javaw.exe starts without a console window.',
+    },
+    runtimeNameDescription: {
+        id: 'app.settings.java.runtime-name.description',
+        defaultMessage:
+            'Names such as Java(TM) identify the distribution. Use the version and executable path to tell installations apart.',
     },
     autoHighPerformanceMode: {
         id: 'app.settings.java.auto-high-performance-mode',
@@ -135,7 +149,7 @@ const scanMode = ref('')
 const showDeepScanConfirm = ref(false)
 const downloadJavaModal = ref(null)
 const installedJavaModal = ref(null)
-const defaultSaveQueues = new Map()
+const defaultSaveQueues = shallowReactive(new Map())
 
 const currentPlatform = await platform()
 const supportsHighPerformanceMode = ['windows', 'linux'].includes(currentPlatform)
@@ -312,6 +326,9 @@ async function onJavaDownloaded(job) {
     <InstalledJavaModal ref="installedJavaModal" @changed="reloadDefaults" />
 
     <div class="settings-page flex flex-col gap-6">
+        <p class="m-0 text-sm text-[var(--color-text-tertiary)]">
+            {{ formatMessage(messages.runtimeNameDescription) }}
+        </p>
         <SettingsSection
             v-for="(javaVersion, index) in supportedJavaVersions"
             :key="`java-${javaVersion}`"
@@ -325,13 +342,23 @@ async function onJavaDownloaded(job) {
                     {{ formatMessage(messages.javaLocation, { version: javaVersion }) }}
                 </h2>
             </template>
-            <div class="p-4">
+            <div class="flex flex-col items-start gap-3 p-4">
                 <JavaSelector
                     :id="`java-selector-${javaVersion}`"
                     v-model="javaDefaults[javaVersion]"
                     :version="javaVersion"
                     @commit="saveDefault(javaVersion, $event)"
                 />
+                <Button
+                    v-if="javaDefaults[javaVersion]?.path"
+                    :id="`reset-java-location-${javaVersion}`"
+                    type="outlined"
+                    native-type="button"
+                    :disabled="defaultSaveQueues.has(javaVersion)"
+                    @click="saveDefault(javaVersion, null)"
+                >
+                    {{ formatMessage(messages.resetJavaLocation) }}
+                </Button>
             </div>
         </SettingsSection>
 
@@ -414,15 +441,24 @@ async function onJavaDownloaded(job) {
             v-if="currentPlatform === 'windows'"
             class="flex items-center justify-between gap-4 border-0 border-t border-solid border-button-border pt-5"
         >
-            <label
-                for="settings-target-java-use-console"
-                class="text-sm font-semibold text-[var(--color-text-primary)]"
-            >
-                {{ formatMessage(messages.useConsoleJava) }}
-            </label>
+            <div class="flex min-w-0 flex-col gap-1">
+                <label
+                    for="settings-target-java-use-console"
+                    class="text-sm font-semibold text-[var(--color-text-primary)]"
+                >
+                    {{ formatMessage(messages.useConsoleJava) }}
+                </label>
+                <p
+                    id="java-use-console-description"
+                    class="m-0 text-sm text-[var(--color-text-tertiary)]"
+                >
+                    {{ formatMessage(messages.useConsoleJavaDescription) }}
+                </p>
+            </div>
             <Toggle
                 id="settings-target-java-use-console"
                 v-model="useConsoleJava"
+                aria-describedby="java-use-console-description"
                 :disabled="!settings"
             />
         </div>

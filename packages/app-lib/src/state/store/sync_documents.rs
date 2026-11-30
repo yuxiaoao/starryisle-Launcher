@@ -436,7 +436,6 @@ pub(crate) async fn validate_parents(
 pub(crate) async fn authority(
     persistence: &Persistence,
 ) -> crate::Result<std::path::PathBuf> {
-    let configured = sync_state::root(persistence).await?;
     let read = persistence
         .document(layout::SYNC_AUTHORITY, "axolotl-sync-authority", 1)?
         .read()
@@ -453,6 +452,15 @@ pub(crate) async fn authority(
     }
     let snapshot = read.snapshot.expect("descriptor");
     let data = snapshot.data().expect("descriptor payload");
+    let configured = sync_state::root(persistence).await?;
+    verify_authority(data, &configured).await?;
+    Ok(configured)
+}
+
+async fn verify_authority(
+    data: &Map<String, Value>,
+    expected: &Path,
+) -> crate::Result<()> {
     if data.get("contract").and_then(Value::as_u64) != Some(1)
         || data.get("protocol").is_some()
         || ["schema_version", "schemaVersion"].iter().any(|key| {
@@ -469,14 +477,177 @@ pub(crate) async fn authority(
         crate::ErrorKind::InputError("Sync authority root missing".into())
     })?;
     let stored = std::path::Path::new(stored);
-    if stored != configured && !same_sync_directory(stored, &configured).await {
+    if stored != expected && !same_sync_directory(stored, expected).await {
         return Err(crate::ErrorKind::FSError(
             "Sync storage moved without its authority; original state retained"
                 .into(),
         )
         .into());
     }
-    Ok(configured)
+    Ok(())
+}
+
+pub(crate) async fn cleanup_history(
+    settings_root: &Path,
+    copied_from: Option<&Path>,
+    apply: bool,
+    limit: Option<usize>,
+    progress: impl FnMut(&sync_state::gc::SyncCleanupReport),
+    failure: impl FnMut(&str, &crate::Error),
+) -> crate::Result<sync_state::gc::SyncCleanupReport> {
+    use sync_state::gc::{checked_path, read_envelope, require_path};
+    let settings_root = tokio::fs::canonicalize(settings_root).await?;
+    let data = layout::data(&settings_root);
+    require_path(&data, true).await?;
+    let persistence = Persistence::new(settings_root);
+    let root = sync_state::root(&persistence).await?;
+    require_path(&root, true).await?;
+    let database = data.join("system.db");
+    require_path(&database, false).await?;
+    checked_path(&data.join("system.db.ownership.lock"), false).await?;
+    let _ownership =
+        crate::state::db::acquire_domain_ownership(&database).await?;
+    for suffix in ["-journal", "-wal", "-shm", ".replacement.json"] {
+        if checked_path(&data.join(format!("system.db{suffix}")), false)
+            .await?
+            .is_some()
+        {
+            return Err(crate::ErrorKind::InputError(
+                "Recover the coordinator with the launcher before cleaning sync history".into(),
+            ).into());
+        }
+    }
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(database)
+        .create_if_missing(false)
+        .busy_timeout(std::time::Duration::ZERO);
+    let mut connection = SqliteConnection::connect_with(&options).await?;
+    // Reserve the same coordinator writer as Atom before the sync file lock.
+    // No sync prepare/decision can race the recovery-root snapshot below.
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut connection)
+        .await?;
+    let token = decision(&mut connection).await?;
+    let _lock = sync_state::gc::lock(&root).await?;
+    let authority = read_envelope(
+        &persistence.root().join(layout::SYNC_AUTHORITY),
+        "axolotl-sync-authority",
+    )
+    .await?
+    .ok_or_else(|| {
+        crate::ErrorKind::InputError(
+            "Sync authority descriptor is missing".into(),
+        )
+    })?;
+    let authority = authority.as_object().expect("authority payload");
+    if authority.len() != 2 {
+        return Err(crate::ErrorKind::InputError(
+            "Unknown sync authority metadata".into(),
+        )
+        .into());
+    }
+    let expected = copied_from.map(|path| path.join(layout::SYNC_ROOT));
+    verify_authority(authority, expected.as_deref().unwrap_or(&root)).await?;
+    sync_state::gc::scan(
+        &root,
+        token.as_deref(),
+        apply,
+        limit,
+        progress,
+        failure,
+    )
+    .await
+}
+
+const HISTORY_CLEANUP_RECEIPT: &str = "state/history-cleanup-v1.complete";
+const STARTUP_CLEANUP_BATCH: usize = 16;
+
+pub(crate) async fn cleanup_history_at_startup(
+    handle: &super::Handle,
+) -> crate::Result<()> {
+    use sync_state::gc;
+    super::recovery_mode::ensure_writable(handle.pool())?;
+    let persistence = handle.persistence();
+    super::recovery_mode::ensure_path_writable(persistence.root())?;
+    let root = sync_state::root(&persistence).await?;
+    let receipt = root.join(HISTORY_CLEANUP_RECEIPT);
+    gc::require_path(&root, true).await?;
+    gc::require_path(&root.join("state"), true).await?;
+    if gc::checked_path(&receipt, false).await?.is_some() {
+        return Ok(());
+    }
+    authority(&persistence).await?;
+
+    let mut report = gc::SyncCleanupReport::default();
+    if let Some(mut entries) = gc::open_journals(&root).await? {
+        let mut batch = Vec::with_capacity(STARTUP_CLEANUP_BATCH);
+        let mut retention = None;
+        loop {
+            batch.clear();
+            for _ in 0..STARTUP_CLEANUP_BATCH {
+                let Some(token) = gc::next_journal(&mut entries).await? else {
+                    break;
+                };
+                batch.push(token);
+            }
+            if batch.is_empty() {
+                break;
+            }
+            cleanup_startup_batch(
+                handle,
+                &root,
+                &batch,
+                &mut retention,
+                &mut report,
+            )
+            .await?;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    if report.failed == 0 {
+        crate::state::persistence::document::write_blob(
+            &receipt,
+            b"complete\n".to_vec(),
+        )
+        .await?;
+    }
+    if report.removed > 0 || report.failed > 0 {
+        tracing::info!(
+            removed = report.removed,
+            bytes = report.removed_bytes,
+            failed = report.failed,
+            "Finished startup sync history scan"
+        );
+    }
+    Ok(())
+}
+
+async fn cleanup_startup_batch(
+    handle: &super::Handle,
+    root: &Path,
+    tokens: &[String],
+    retention: &mut Option<sync_state::gc::Retention>,
+    report: &mut sync_state::gc::SyncCleanupReport,
+) -> crate::Result<()> {
+    let mut connection = handle.pool().acquire().await?;
+    sync_state::gc::require_path(&root.join("state/transaction.lock"), false)
+        .await?;
+    let _lock = sync_state::journal::initial_lock(root).await?;
+    // As in read_collections, publication holds this lock through the SQL
+    // decision and head update. Read the token in autocommit, with no writer reservation.
+    let token = decision(&mut connection).await?;
+    drop(connection);
+    sync_state::gc::refresh_retention(root, token, retention).await?;
+    let retention = retention.as_ref().expect("validated recovery roots");
+    for token in tokens {
+        if let Err(error) =
+            retention.process_journal(root, token, true, report).await
+        {
+            report.failed += 1;
+            tracing::warn!(%token, %error, "Could not reclaim sync history entry");
+        }
+    }
+    Ok(())
 }
 
 async fn same_sync_directory(
@@ -523,6 +694,135 @@ mod tests {
     use crate::state::store::synced_game_option_state::{
         GameOptionStateRecord, Singleton, SyncedGameOptionState,
     };
+
+    #[tokio::test]
+    async fn startup_history_cleanup_resumes_and_records_completion() {
+        let root = tempfile::tempdir().unwrap();
+        let pool = super::super::databases::open(root.path()).await.unwrap();
+        let handle = super::super::Handle::new(pool.clone());
+        let shared = authority(&handle.persistence()).await.unwrap();
+        let journal =
+            |token: &str| shared.join(format!("state/journals/{token}.json"));
+        let receipt = shared.join(HISTORY_CLEANUP_RECEIPT);
+        let mut tokens = Vec::new();
+        for revision in 1..=(STARTUP_CLEANUP_BATCH as i64 + 4) {
+            SyncedGameOptionState::set(
+                &handle,
+                &Singleton,
+                Some(&GameOptionStateRecord {
+                    revision,
+                    catalog_revision: 0,
+                }),
+            )
+            .await
+            .unwrap();
+            tokens.push(manifest::load(&shared).await.unwrap().0.transaction);
+        }
+        let (old, retained) = tokens.split_at(tokens.len() - 2);
+        let mut sql = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut sync =
+            sync_state::journal::Transaction::begin(shared.clone(), None)
+                .await
+                .unwrap();
+        sync.changed = true;
+        let pending = sync.prepare().await.unwrap().unwrap();
+        decide(&mut sql, &pending).await.unwrap();
+        sql.commit().await.unwrap();
+        drop(sync);
+
+        // Finish one batch, then start again without a completion receipt.
+        let mut retention = None;
+        let mut report = sync_state::gc::SyncCleanupReport::default();
+        cleanup_startup_batch(
+            &handle,
+            &shared,
+            &old[..1],
+            &mut retention,
+            &mut report,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.removed, 1);
+        assert!(!receipt.exists());
+        assert!(journal(&old[1]).exists());
+
+        // A reserved core writer can wait for the file lock without blocking
+        // the cleanup's autocommit read of the published decision.
+        let writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            cleanup_history_at_startup(&handle),
+        )
+        .await
+        .expect("cleanup must not reserve the core writer")
+        .unwrap();
+        writer.rollback().await.unwrap();
+        assert!(receipt.is_file());
+        assert!(old.iter().all(|token| !journal(token).exists()));
+        assert!(retained.iter().all(|token| journal(token).is_file()));
+        assert!(journal(&pending).is_file());
+
+        sync_state::journal::replay(&shared, &pending)
+            .await
+            .unwrap();
+        assert_eq!(
+            manifest::load(&shared).await.unwrap().0.transaction,
+            pending
+        );
+        cleanup_history_at_startup(&handle).await.unwrap();
+        assert!(
+            journal(&retained[0]).is_file(),
+            "completed startup work must not scan again"
+        );
+    }
+
+    #[tokio::test]
+    async fn history_cleanup_requires_ownership_and_honors_committed_decision()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let pool = super::super::databases::open(root.path()).await.unwrap();
+        let persistence = Persistence::new(root.path());
+        let shared = authority(&persistence).await.unwrap();
+        let mut sql = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut sync =
+            sync_state::journal::Transaction::begin(shared.clone(), None)
+                .await
+                .unwrap();
+        sync.changed = true;
+        let token = sync.prepare().await.unwrap().unwrap();
+        decide(&mut sql, &token).await.unwrap();
+        assert!(
+            cleanup_history(root.path(), None, false, None, |_| {}, |_, _| {})
+                .await
+                .is_err()
+        );
+        sql.commit().await.unwrap();
+        pool.close().await;
+        drop(pool);
+        assert!(
+            cleanup_history(root.path(), None, false, None, |_| {}, |_, _| {})
+                .await
+                .is_err()
+        );
+        drop(sync);
+        let report = cleanup_history(
+            root.path(),
+            None,
+            false,
+            None,
+            |_| {},
+            |_, error| panic!("{error}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.retained_for_recovery, 1);
+        assert_eq!(manifest::load(&shared).await.unwrap().0.revision, 0);
+        assert!(
+            shared
+                .join(format!("state/journals/{token}.json"))
+                .is_file()
+        );
+    }
 
     #[tokio::test]
     async fn raw_import_keeps_every_table_cell_and_unknown_column() {

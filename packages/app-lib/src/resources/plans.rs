@@ -273,8 +273,9 @@ fn conflict_issue(
     node: &SelectionId,
     blocking: bool,
     message: impl Into<String>,
-    conflict: ResourceConflictDetails,
+    mut conflict: ResourceConflictDetails,
 ) {
+    normalize_conflict_details(&mut conflict);
     plan.issues.push(ResourcePlanIssue {
         code: ResourceIssueCode::VersionConflict,
         selection_id: Some(node.clone()),
@@ -284,6 +285,26 @@ fn conflict_issue(
         conflict: Some(conflict),
         context: None,
     });
+}
+
+fn normalize_conflict_details(conflict: &mut ResourceConflictDetails) {
+    match conflict.reason {
+        ResourceConflictReason::ConflictingReleases => {
+            conflict.related = None;
+            if conflict.subject == conflict.required
+                || conflict.subject == conflict.actual
+            {
+                conflict.subject = None;
+            }
+        }
+        ResourceConflictReason::DependencyVersion
+            if conflict.related == conflict.required
+                || conflict.related == conflict.actual =>
+        {
+            conflict.related = None;
+        }
+        _ => {}
+    }
 }
 
 fn selection_failure(
@@ -375,6 +396,12 @@ struct SelectionKey {
     entry: Option<InstalledEntryId>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+struct DependencySeeds {
+    constraints: HashMap<SelectionKey, Vec<String>>,
+    releases: HashMap<SelectionKey, ReleaseSelection>,
+}
+
 fn selection_key(selection: &ResourceSelection) -> SelectionKey {
     SelectionKey {
         resource: selection.resource.clone(),
@@ -382,6 +409,44 @@ fn selection_key(selection: &ResourceSelection) -> SelectionKey {
         kind: selection.resource_type,
         entry: None,
     }
+}
+
+fn browse_install_project(
+    selection: &ResourceSelection,
+    intent: ResourceOperationIntent,
+    active_roots: &[SelectionId],
+) -> Option<SourceProjectRef> {
+    if intent == ResourceOperationIntent::Install
+        && selection.resource_type == ResourceType::Mod
+        && matches!(selection.release, ReleaseSelection::Automatic)
+        && active_roots.contains(&selection.id)
+        && let ResourceRef::Source { project } = &selection.resource
+        && project.source == SourceId::modrinth()
+    {
+        return Some(project.clone());
+    }
+    None
+}
+
+fn select_browse_install_release(
+    releases: &[ResourceRelease],
+    project: &SourceProjectRef,
+) -> Option<(ResourceRelease, ReleaseSelectionBasis)> {
+    // Match the project's default install choice. Updates and dependencies
+    // still use version ordering and the batch can still pin requirements.
+    releases
+        .iter()
+        .filter(|release| &release.reference.project == project)
+        .max_by_key(|release| {
+            let channel = match release.channel {
+                ReleaseChannel::Release => 3,
+                ReleaseChannel::Beta => 2,
+                ReleaseChannel::Alpha => 1,
+                ReleaseChannel::Unknown => 0,
+            };
+            (channel, release.published_at)
+        })
+        .map(|release| (release.clone(), ReleaseSelectionBasis::PublishedAt))
 }
 
 pub fn validate_scope(
@@ -1060,6 +1125,7 @@ impl ResourceService {
             current,
             constraints,
             &[],
+            None,
         )
         .await
     }
@@ -1073,6 +1139,7 @@ impl ResourceService {
         current: Option<&ResourceRelease>,
         constraints: &[String],
         requirements: &[RetainedRequirement],
+        browse_project: Option<&SourceProjectRef>,
     ) -> ResourceResult<(
         ResourceRelease,
         ResourceArtifact,
@@ -1086,6 +1153,7 @@ impl ResourceService {
             current,
             constraints,
             requirements,
+            browse_project,
             CachePolicy::UseFresh,
             false,
         )
@@ -1101,6 +1169,7 @@ impl ResourceService {
         current: Option<&ResourceRelease>,
         constraints: &[String],
         requirements: &[RetainedRequirement],
+        browse_project: Option<&SourceProjectRef>,
         policy: CachePolicy,
         require_complete: bool,
     ) -> ResourceResult<(
@@ -1263,9 +1332,17 @@ impl ResourceService {
                     releases = preferred_channels;
                 }
                 loop {
-                    let selected =
-                        select_automatic_release(releases.clone(), preferred)
-                            .ok_or_else(|| {
+                    let selected = browse_project
+                        .and_then(|project| {
+                            select_browse_install_release(&releases, project)
+                        })
+                        .or_else(|| {
+                            select_automatic_release(
+                                releases.clone(),
+                                preferred,
+                            )
+                        })
+                        .ok_or_else(|| {
                             if failures.is_empty() {
                                 return ResourceError::NoCompatibleRelease;
                             }
@@ -1529,7 +1606,7 @@ impl ResourceService {
                     installed,
                     &draft.local_metadata,
                     cancel,
-                    draft.plan.intent == ResourceOperationIntent::Install,
+                    draft.plan.intent,
                 )
                 .await
             } {
@@ -1543,7 +1620,17 @@ impl ResourceService {
             }
         };
         let original = draft.clone();
-        let mut seeded: HashMap<SelectionKey, Vec<String>> = HashMap::new();
+        let automatic_roots: HashSet<_> = original
+            .plan
+            .selections
+            .iter()
+            .filter(|selection| {
+                matches!(selection.release, ReleaseSelection::Automatic)
+                    && original.plan.active_roots.contains(&selection.id)
+            })
+            .map(|selection| &selection.id)
+            .collect();
+        let mut seeded = DependencySeeds::default();
         for pass in 0..32 {
             tracing::debug!(
                 instance_id = draft.plan.instance_id,
@@ -1576,7 +1663,7 @@ impl ResourceService {
             {
                 return Ok(result);
             }
-            let mut next: HashMap<SelectionKey, Vec<String>> = HashMap::new();
+            let mut next = DependencySeeds::default();
             let nodes: HashMap<_, _> = result
                 .plan
                 .nodes
@@ -1589,25 +1676,39 @@ impl ResourceService {
                 {
                     continue;
                 }
-                let Some(constraint) = &edge.version_constraint else {
-                    continue;
-                };
                 let Some(node) = nodes.get(&edge.child) else {
                     continue;
                 };
                 let Some(kind) = node.resource_type else {
                     continue;
                 };
-                next.entry(SelectionKey {
+                let key = SelectionKey {
                     resource: node.resource.clone(),
                     scope: node.scope.clone(),
                     kind,
                     entry: None,
-                })
-                .or_default()
-                .push(constraint.clone());
+                };
+                if let Some(constraint) = &edge.version_constraint {
+                    next.constraints
+                        .entry(key.clone())
+                        .or_default()
+                        .push(constraint.clone());
+                }
+                // A dependency can pin a release without declaring a version range.
+                // Retry automatic roots with that pin and let edge validation
+                // report any remaining requirements that cannot be satisfied.
+                if edge.kind == ResourceDependencyKind::Required
+                    && node
+                        .root_selection_ids
+                        .iter()
+                        .any(|root| automatic_roots.contains(root))
+                    && let Some(release) = edge.release_selection.as_ref()
+                    && !matches!(release, ReleaseSelection::Automatic)
+                {
+                    next.releases.entry(key).or_insert_with(|| release.clone());
+                }
             }
-            for values in next.values_mut() {
+            for values in next.constraints.values_mut() {
                 values.sort();
                 values.dedup();
             }
@@ -1626,7 +1727,7 @@ impl ResourceService {
         installed: &[InstalledResource],
         cancel: &CancellationToken,
         reporter: &mut OperationReporter<'_>,
-        seeded: &HashMap<SelectionKey, Vec<String>>,
+        seeded: &DependencySeeds,
         memo: Option<&analysis::AnalysisMemo>,
     ) -> ResourceResult<OperationDraft> {
         let preferred = self.preferred_source().await?;
@@ -1650,7 +1751,9 @@ impl ResourceService {
                 target,
                 &preferred,
                 &draft.retained_requirements,
-                seeded,
+                &seeded.constraints,
+                draft.plan.intent,
+                &draft.plan.active_roots,
                 cancel,
             )
             .await?;
@@ -1714,6 +1817,11 @@ impl ResourceService {
                 }
                 continue;
             }
+            let browse_project = browse_install_project(
+                &selection,
+                draft.plan.intent,
+                &draft.plan.active_roots,
+            );
             let metadata =
                 match analysis::canonical(self, &mut selection, cancel, memo)
                     .await
@@ -1743,14 +1851,22 @@ impl ResourceService {
                         continue;
                     }
                 };
-            if selection.id.as_str().starts_with("dependency:")
-                && matches!(selection.release, ReleaseSelection::Automatic)
-                && let Some(fixed) = queue.iter().find(|other| {
-                    other.id == selection.id
-                        && !matches!(other.release, ReleaseSelection::Automatic)
-                })
-            {
-                selection.release = fixed.release.clone();
+            if matches!(selection.release, ReleaseSelection::Automatic) {
+                if selection.id.as_str().starts_with("dependency:")
+                    && let Some(fixed) = queue.iter().find(|other| {
+                        other.id == selection.id
+                            && !matches!(
+                                other.release,
+                                ReleaseSelection::Automatic
+                            )
+                    })
+                {
+                    selection.release = fixed.release.clone();
+                } else if let Some(release) =
+                    seeded.releases.get(&selection_key(&selection))
+                {
+                    selection.release = release.clone();
+                }
             }
             let previous_release = if draft.plan.intent
                 == ResourceOperationIntent::Update
@@ -1785,7 +1901,9 @@ impl ResourceService {
                 })
                 .filter_map(|edge| edge.version_constraint.clone())
                 .collect();
-            if let Some(previous) = seeded.get(&selection_key(&selection)) {
+            if let Some(previous) =
+                seeded.constraints.get(&selection_key(&selection))
+            {
                 constraints.extend(previous.iter().cloned());
                 constraints.sort();
                 constraints.dedup();
@@ -1860,6 +1978,7 @@ impl ResourceService {
                     previous_release.as_ref(),
                     &constraints,
                     &requirements,
+                    browse_project.as_ref(),
                 )
                 .await
             } {
@@ -2721,6 +2840,14 @@ impl ResourceService {
                         return Err(ResourceError::Canceled);
                     }
                     Err(error) => {
+                        if draft.plan.intent == ResourceOperationIntent::Install
+                            && selection.resource_type == ResourceType::Mod
+                            && dependency.kind
+                                == ResourceDependencyKind::Incompatible
+                            && dependency_source_failed(&error)
+                        {
+                            continue;
+                        }
                         if dependency_source_failed(&error)
                             && (dependency.kind
                                 == ResourceDependencyKind::Required
@@ -2745,6 +2872,13 @@ impl ResourceService {
                         continue;
                     }
                 };
+                if draft.plan.intent == ResourceOperationIntent::Install
+                    && selection.resource_type == ResourceType::Mod
+                    && child.resource_type == ResourceType::Mod
+                    && dependency.kind == ResourceDependencyKind::Incompatible
+                {
+                    continue;
+                }
                 let key = selection_key(&child);
                 let id = resolved
                     .get(&key)
@@ -3699,8 +3833,17 @@ pub(crate) async fn load(
                 && !record.queued
         })
         .ok_or_else(|| invalid("plan was revised or already queued"))?;
-    crate::state::store::compatibility::decode_payload(&record.payload)
-        .map_err(Into::into)
+    let mut draft: OperationDraft =
+        crate::state::store::compatibility::decode_payload(&record.payload)?;
+    for conflict in draft
+        .plan
+        .issues
+        .iter_mut()
+        .filter_map(|issue| issue.conflict.as_mut())
+    {
+        normalize_conflict_details(conflict);
+    }
+    Ok(draft)
 }
 
 impl ResourceService {

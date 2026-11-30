@@ -2348,6 +2348,86 @@ fn fallback_progress_units(
     u32::from(fetched)..logical_items
 }
 
+pub(super) async fn ensure_launch_freetype(
+    st: &State,
+    libraries_dir: &Path,
+    libraries: &[Library],
+    game_version: &str,
+    java_arch: &str,
+    minecraft_updated: bool,
+) -> crate::Result<()> {
+    let mut checked = HashSet::new();
+    let mut downloads = Vec::new();
+    for library in libraries {
+        if !super::freetype::is_patched_library(library)
+            || library.rules.as_deref().is_some_and(|rules| {
+                !parse_rules(
+                    rules,
+                    java_arch,
+                    &QuickPlayType::None,
+                    minecraft_updated,
+                )
+            })
+            || !checked.insert(&library.name)
+        {
+            continue;
+        }
+        let artifact = library
+            .downloads
+            .as_ref()
+            .and_then(|downloads| downloads.artifact.as_ref())
+            .ok_or_else(|| {
+                crate::ErrorKind::LauncherError(format!(
+                    "Missing download metadata for updated FreeType library {}",
+                    library.name
+                ))
+            })?;
+        downloads.push(artifact);
+    }
+    ensure_freetype_artifacts(st, libraries_dir, downloads, game_version).await
+}
+
+pub(super) async fn ensure_freetype_artifacts<'a>(
+    st: &State,
+    libraries_dir: &Path,
+    artifacts: impl IntoIterator<Item = &'a LibraryDownload>,
+    game_version: &str,
+) -> crate::Result<()> {
+    futures::future::try_join_all(artifacts.into_iter().map(
+        |artifact| async move {
+            let relative = artifact.path.as_deref().ok_or_else(|| {
+                crate::ErrorKind::LauncherError(
+                    "FreeType replacement has no artifact path".into(),
+                )
+            })?;
+            let destination = libraries_dir.join(relative);
+            let sha1 = Some(artifact.sha1.as_str());
+            let size = Some(artifact.size as u64);
+            let context = InstallErrorContext::new("update Minecraft FreeType")
+                .minecraft_version(game_version.to_owned())
+                .file_path(relative.to_owned())
+                .target_path(destination.display().to_string())
+                .build();
+            download_minecraft_file(
+                st,
+                &artifact.url,
+                sha1,
+                size,
+                &destination,
+                ResourceClass::MinecraftLibrary,
+                ContentValidation::Jar,
+                false,
+                None,
+                context,
+            )
+            .await?;
+            Ok::<_, crate::Error>(())
+        },
+    ))
+    .await?;
+    Ok(())
+}
+
 #[tracing::instrument(skip_all, level = "info", fields(version))]
 #[allow(clippy::too_many_arguments)]
 pub async fn download_libraries(

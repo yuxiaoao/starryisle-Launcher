@@ -344,6 +344,9 @@
   "app.ai-settings.disabled-providers": {
     "message": "Disabled providers"
   },
+  "app.ai-settings.dismiss-translation-hint": {
+    "message": "Don’t show again"
+  },
   "app.ai-settings.enabled": {
     "message": "Enabled"
   },
@@ -1549,6 +1552,12 @@
   },
   "app.curseforge.network-download-failed.notification-title": {
     "message": "Could not download from CurseForge"
+  },
+  "app.directory-move.incomplete.body": {
+    "message": "The launcher could not find {folders} in {source}. It is now using {destination}."
+  },
+  "app.directory-move.incomplete.title": {
+    "message": "Some launcher folders were not moved"
   },
   "app.direct-link-sync.issues-title": {
     "message": "External Minecraft instances need attention"
@@ -13652,6 +13661,9 @@
   "app.remote-announcements.view": {
     "message": "View announcement"
   },
+  "app.recovery.records-unavailable": {
+    "message": "{count, plural, one {# recovery record could not be read} other {# recovery records could not be read}}. The launcher kept the original files. Check that your previous and current data directories are available."
+  },
   "app.resources.backups.back": {
     "message": "Back to selection"
   },
@@ -13910,6 +13922,12 @@
   "app.resources.feedback.instanceBusy.summary": {
     "message": "The instance is busy."
   },
+  "app.resources.feedback.instanceInstallJob.detail": {
+    "message": "Open the Download Center to check this instance’s installation task before trying again. Task ID: {jobId}."
+  },
+  "app.resources.feedback.instanceInstallJob.summary": {
+    "message": "An installation task is using this instance."
+  },
   "app.resources.feedback.instanceMissing.detail": {
     "message": "The target instance could not be found. Return to the library and select an existing instance."
   },
@@ -13921,6 +13939,12 @@
   },
   "app.resources.feedback.integrity.summary": {
     "message": "The file failed verification."
+  },
+  "app.resources.feedback.instanceRecoveryUnavailable.detail": {
+    "message": "The launcher could not read an installation recovery record. Check that the instance storage is available, then try again."
+  },
+  "app.resources.feedback.instanceRecoveryUnavailable.summary": {
+    "message": "An installation recovery record is unavailable."
   },
   "app.resources.feedback.invalidArtifact.detail": {
     "message": "The selected file is unavailable or its integrity information cannot be verified. Refresh the project or choose another file."
@@ -16931,6 +16955,12 @@
   "app.settings.java.manual-add": {
     "message": "Manual Add"
   },
+  "app.settings.java.reset-location": {
+    "message": "Use automatic selection"
+  },
+  "app.settings.java.runtime-name.description": {
+    "message": "Names such as Java(TM) identify the distribution. Use the version and executable path to tell installations apart."
+  },
   "app.settings.java.scan-anyway": {
     "message": "Scan Anyway"
   },
@@ -16951,6 +16981,9 @@
   },
   "app.settings.java.use-console-java": {
     "message": "Use java instead of javaw when launching Minecraft"
+  },
+  "app.settings.java.use-console-java.description": {
+    "message": "On Windows, java.exe can open a console window when the game starts. javaw.exe starts without a console window."
   },
   "app.settings.java.view-installed": {
     "message": "View installed Java"
@@ -17663,6 +17696,12 @@
   "app.settings.storage.cancel": {
     "message": "Cancel"
   },
+  "app.settings.storage.cancelScanFailed": {
+    "message": "Could not stop the scan. Try again."
+  },
+  "app.settings.storage.cancellingScan": {
+    "message": "Stopping scan…"
+  },
   "app.settings.storage.cleanConfirm": {
     "message": "Permanently delete {size} of unused files? Files that are still needed will be kept."
   },
@@ -17894,8 +17933,14 @@
   "app.settings.storage.saves": {
     "message": "Saves"
   },
+  "app.settings.storage.scanCancelled": {
+    "message": "Storage scan stopped."
+  },
   "app.settings.storage.scanFailed": {
     "message": "Storage could not be scanned. The last complete snapshot is kept when available."
+  },
+  "app.settings.storage.scanItems": {
+    "message": "{count, number} items checked"
   },
   "app.settings.storage.scanSections": {
     "message": "{completed} / {total} areas"
@@ -18820,6 +18865,9 @@
   },
   "app.splash.migration.recovery": {
     "message": "Migrating recovery records..."
+  },
+  "app.splash.starting": {
+    "message": "Starting Axolotl Launcher..."
   },
   "app.splash.updating-app-directory": {
     "message": "Updating app directory..."
@@ -20756,6 +20804,9 @@
   "instance.upgrade.compatibility.content": {
     "message": "Content"
   },
+  "instance.upgrade.compatibility.choose-versions": {
+    "message": "Choose versions"
+  },
   "instance.upgrade.compatibility.content-count": {
     "message": "{count, plural, one {# item} other {# items}}"
   },
@@ -21223,6 +21274,9 @@
   },
   "instance.upgrade.issue.search-limit-reached": {
     "message": "The bounded compatibility search could not prove a valid solution."
+  },
+  "instance.upgrade.issue.search-limit-recovery": {
+    "message": "No compatible set of versions has been verified yet. Choose specific versions and check again."
   },
   "instance.upgrade.issue.shader": {
     "message": "Shader compatibility issue"
@@ -22048,5 +22102,191 @@
   },
   "app.observability-mcp.retry": {
     "message": "Retry"
+  },
+  "app.lab.stronghold.manual": {
+    "message": "Enter manually"
+  },
+  "app.lab.stronghold.plot.outside": {
+    "message": "Chunk {x}, {z} · outside the current candidate set"
+  },
+  "app.lab.stronghold.waiting": {
+    "message": "Start with an Eye of Ender"
+  },
+  "app.lab.stronghold.plot.zoom-out": {
+    "message": "Zoom out"
+  },
+  "app.lab.stronghold.plot.generation": {
+    "message": "Generation range · not confirmed strongholds"
+  },
+  "app.lab.stronghold.error.format": {
+    "message": "Paste a complete F3+C command, or enter X, Z and yaw manually."
+  },
+  "app.lab.stronghold.nether": {
+    "message": "Nether travel reference"
+  },
+  "app.lab.stronghold.placeholder": {
+    "message": "Paste a complete /execute command"
+  },
+  "app.lab.stronghold.paste-help": {
+    "message": "In the Overworld, aim at a thrown Eye of Ender and press F3+C. Paste the copied command here; one command per line."
+  },
+  "app.lab.stronghold.title": {
+    "message": "Stronghold locator"
+  },
+  "app.lab.stronghold.plot.help": {
+    "message": "Drag to pan; scroll to zoom. Click a chunk to select it. Arrow keys move; +/− zoom; Home fits the view."
+  },
+  "app.lab.stronghold.observations": {
+    "message": "Measurements ({count})"
+  },
+  "app.lab.stronghold.candidates": {
+    "message": "Top candidates"
+  },
+  "app.lab.stronghold.precision-help": {
+    "message": "Use a smaller value only for carefully calibrated measurements."
+  },
+  "app.lab.stronghold.copy-error": {
+    "message": "Could not copy. Select the coordinates and copy them manually."
+  },
+  "app.lab.stronghold.no-result": {
+    "message": "No supported chunks in this range"
+  },
+  "app.lab.stronghold.copied": {
+    "message": "Copied"
+  },
+  "app.lab.stronghold.selected": {
+    "message": "Selected chunk"
+  },
+  "app.lab.stronghold.one-eye": {
+    "message": "Only one measurement. Move to another position and throw another eye to narrow the search."
+  },
+  "app.lab.stronghold.plot.title": {
+    "message": "Observation map"
+  },
+  "app.lab.stronghold.yaw": {
+    "message": "Yaw (°)"
+  },
+  "app.lab.stronghold.search-radius": {
+    "message": "Search radius from world origin (blocks)"
+  },
+  "app.lab.stronghold.add": {
+    "message": "Add measurement"
+  },
+  "app.lab.stronghold.clear": {
+    "message": "Clear all"
+  },
+  "app.lab.stronghold.closest": {
+    "message": "Account for the nearest stronghold"
+  },
+  "app.lab.stronghold.precision": {
+    "message": "Sector half-angle (°)"
+  },
+  "app.lab.stronghold.plot.accessible": {
+    "message": "Overworld X/Z map with {count} observation rays and {candidates} predicted candidate chunks"
+  },
+  "app.lab.stronghold.plot.best": {
+    "message": "Top candidate"
+  },
+  "app.lab.stronghold.chunk": {
+    "message": "Chunk"
+  },
+  "app.lab.stronghold.plot.fit": {
+    "message": "Fit observations and candidates"
+  },
+  "app.lab.stronghold.error.range": {
+    "message": "Enter finite numbers. X and Z must be within the world border."
+  },
+  "app.lab.stronghold.input": {
+    "message": "Add a measurement"
+  },
+  "app.lab.stronghold.probability": {
+    "message": "Support score"
+  },
+  "app.lab.stronghold.plot.zoom-in": {
+    "message": "Zoom in"
+  },
+  "app.lab.stronghold.error.dimension": {
+    "message": "Take this measurement in the Overworld."
+  },
+  "app.lab.stronghold.copy": {
+    "message": "Copy X/Z"
+  },
+  "app.lab.stronghold.compute-error": {
+    "message": "Calculation failed. Change a measurement to try again."
+  },
+  "app.lab.stronghold.waiting-help": {
+    "message": "Add measurements to see supported chunks on the map."
+  },
+  "app.lab.stronghold.plot.heat": {
+    "message": "Support score · brighter means higher support"
+  },
+  "app.lab.stronghold.version": {
+    "message": "Minecraft version"
+  },
+  "app.lab.stronghold.overworld": {
+    "message": "Overworld"
+  },
+  "app.lab.stronghold.distance": {
+    "message": "{distance, number} blocks from your last measurement"
+  },
+  "app.lab.stronghold.no-result-help": {
+    "message": "Check the measurement directions, widen the sector, or increase the search radius."
+  },
+  "app.lab.stronghold.plot.hover": {
+    "message": "Point to inspect; click a chunk to get its coordinates."
+  },
+  "app.lab.stronghold.location-help": {
+    "message": "This points to the stronghold starting-staircase chunk. Use another eye when you arrive to confirm the location."
+  },
+  "app.lab.stronghold.remove": {
+    "message": "Remove measurement {index}"
+  },
+  "app.lab.stronghold.no-measurements": {
+    "message": "No measurements yet"
+  },
+  "app.lab.stronghold.error.sigma": {
+    "message": "Enter a half-angle greater than 0 and at most 90°, and a radius from 1000 to 26000 blocks."
+  },
+  "app.lab.stronghold.error.duplicate": {
+    "message": "This measurement has already been added."
+  },
+  "app.lab.stronghold.advanced": {
+    "message": "Measurement settings"
+  },
+  "app.lab.stronghold.copy-teleport": {
+    "message": "Copy teleport command"
+  },
+  "app.lab.stronghold.plot.chunk": {
+    "message": "Chunk {x}, {z} · support score {probability}"
+  },
+  "app.lab.stronghold.plot.generation-fit": {
+    "message": "Show generation range"
+  },
+  "app.lab.stronghold.pre119": {
+    "message": "Java 1.9–1.18.2"
+  },
+  "app.lab.stronghold.plot.generation-chunk": {
+    "message": "Chunk {x}, {z} · can generate a stronghold; not in the current candidate set"
+  },
+  "app.lab.stronghold.supporters": {
+    "message": "Supporting measurements"
+  },
+  "app.lab.stronghold.error.limit": {
+    "message": "You can add up to 100 measurements. Remove some before adding more."
+  },
+  "app.lab.stronghold.description": {
+    "message": "Locate a Java Edition stronghold using Eye of Ender measurements."
+  },
+  "app.lab.stronghold.calculating": {
+    "message": "Calculating candidates…"
+  },
+  "app.lab.stronghold.paste": {
+    "message": "Paste F3+C"
+  },
+  "app.lab.stronghold.post119": {
+    "message": "Java 1.19 and later"
+  },
+  "app.lab.stronghold.results": {
+    "message": "Candidate chunks"
   }
 }

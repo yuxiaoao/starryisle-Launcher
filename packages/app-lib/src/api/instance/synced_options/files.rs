@@ -19,6 +19,14 @@ pub(in crate::api::instance) struct SyncCheckpoint {
     pub status: CheckpointStatus,
 }
 
+impl SyncCheckpoint {
+    pub fn matches_projection(&self, sha1: &str, revision: i64) -> bool {
+        self.status == CheckpointStatus::Ready
+            && self.expected_sha1 == sha1
+            && self.source_revision == revision
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::api::instance) enum CheckpointStatus {
     Pending,
@@ -57,6 +65,50 @@ pub(crate) fn instance_game_dir(
         &state.directories,
         &metadata.instance,
     )
+}
+
+pub(in crate::api::instance) fn existing_game_dir(
+    metadata: &InstanceMetadata,
+    state: &State,
+) -> crate::Result<Option<PathBuf>> {
+    match instance_game_dir(metadata, state) {
+        Ok(path) => Ok(Some(path)),
+        Err(error)
+            if matches!(error.raw.as_ref(), crate::ErrorKind::IOError(error)
+            if error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Two instances can publish different bytes to the same physical game directory.
+pub(in crate::api::instance) async fn sibling_wrote_file(
+    instance_id: &str,
+    game_dir: &Path,
+    option: SyncedOption,
+    actual_sha1: &str,
+    ready_revision: Option<i64>,
+    state: &State,
+) -> crate::Result<bool> {
+    let ids = InstanceSyncCheckpoints::instances_with_expected_sha1(
+        &state.data,
+        option.as_str(),
+        actual_sha1,
+        instance_id,
+        ready_revision,
+    )
+    .await?;
+    for id in ids {
+        if let Some(metadata) =
+            crate::state::get_instance(&id, &state.pool).await?
+            && existing_game_dir(&metadata, state)?.as_deref() == Some(game_dir)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(in crate::api::instance) fn sync_files_are_protected(
@@ -136,22 +188,162 @@ pub(in crate::api::instance) async fn atomic_native_write(
     publish_detached_copy(path, bytes.to_vec()).await
 }
 
-const MAX_PROJECTION_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_PROJECTION_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Return no bytes for missing files and known aliases. Metadata failures
+/// propagate so a watcher cannot mistake them for a request to replace a file.
+pub(in crate::api::instance) async fn read_detached_projection(
+    path: &Path,
+    limit: u64,
+) -> crate::Result<Option<Vec<u8>>> {
+    let Some(file) = open_detached_projection(path).await? else {
+        return Ok(None);
+    };
+    read_bounded_projection(file, limit).await.map(Some)
+}
+
+pub(super) async fn detached_projection_matches(
+    path: &Path,
+    expected: &[u8],
+) -> crate::Result<bool> {
+    let Some(file) = open_detached_projection(path).await? else {
+        return Ok(false);
+    };
+    let size = expected.len() as u64;
+    if file.metadata().await?.len() != size {
+        return Ok(false);
+    }
+    Ok(read_bounded_projection(file, size).await? == expected)
+}
+
+async fn open_detached_projection(
+    path: &Path,
+) -> crate::Result<Option<tokio::fs::File>> {
+    let metadata = match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    options.custom_flags(
+        windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0,
+    );
+    let file = match options.open(path).await {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !is_detached(&file).await? {
+        return Ok(None);
+    }
+    Ok(Some(file))
+}
+
+#[cfg(unix)]
+async fn is_detached(file: &tokio::fs::File) -> crate::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().await?;
+    Ok(metadata.is_file() && metadata.nlink() == 1)
+}
+
+#[cfg(windows)]
+async fn is_detached(file: &tokio::fs::File) -> crate::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    let metadata = file.metadata().await?;
+    if !metadata.is_file()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+    {
+        return Ok(false);
+    }
+    Ok(windows_link_count(HANDLE(file.as_raw_handle()))? == 1)
+}
+
+#[cfg(windows)]
+fn windows_link_count(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> std::io::Result<u32> {
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_STANDARD_INFO, FileStandardInfo,
+        GetFileInformationByHandle, GetFileInformationByHandleEx,
+    };
+    let mut info = FILE_STANDARD_INFO::default();
+    let standard = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileStandardInfo,
+            (&raw mut info).cast(),
+            size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    };
+    if standard.is_ok() && info.NumberOfLinks > 0 {
+        return Ok(info.NumberOfLinks);
+    }
+    let mut legacy = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(handle, &raw mut legacy) }.map_err(
+        |error| {
+            std::io::Error::from_raw_os_error(
+                crate::util::io::win32_from_hresult(error.code().0),
+            )
+        },
+    )?;
+    if legacy.nNumberOfLinks == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Windows did not report a link count for the sync projection",
+        ));
+    }
+    Ok(legacy.nNumberOfLinks)
+}
+
+#[cfg(not(any(windows, unix)))]
+async fn is_detached(_file: &tokio::fs::File) -> crate::Result<bool> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Cannot verify that the sync projection is detached",
+    )
+    .into())
+}
 
 async fn read_projection_bytes(path: &Path) -> crate::Result<Vec<u8>> {
+    read_bounded_projection(
+        tokio::fs::File::open(path).await?,
+        MAX_PROJECTION_BYTES,
+    )
+    .await
+}
+
+async fn read_bounded_projection(
+    file: tokio::fs::File,
+    limit: u64,
+) -> crate::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt;
-    let file = tokio::fs::File::open(path).await?;
-    if file.metadata().await?.len() > MAX_PROJECTION_BYTES {
+    if file.metadata().await?.len() > limit {
         return Err(crate::ErrorKind::InputError(
             "Sync projection exceeds size limit".into(),
         )
         .into());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_PROJECTION_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .await?;
-    if bytes.len() as u64 > MAX_PROJECTION_BYTES {
+    file.take(limit + 1).read_to_end(&mut bytes).await?;
+    if bytes.len() as u64 > limit {
         return Err(crate::ErrorKind::InputError(
             "Sync projection grew beyond size limit".into(),
         )
@@ -298,12 +490,6 @@ pub(in crate::api::instance) async fn checkpoint(
     }))
 }
 
-pub(in crate::api::instance) async fn sha1_file(
-    path: &Path,
-) -> crate::Result<String> {
-    Ok(Sha1::from(io::read(path).await?).digest().to_string())
-}
-
 pub(in crate::api::instance) fn sha1_bytes(bytes: &[u8]) -> String {
     Sha1::from(bytes).digest().to_string()
 }
@@ -345,6 +531,16 @@ pub(in crate::api::instance) fn nbt_from_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn synced_projection_link_query_failure_is_an_error() {
+        use windows::Win32::Foundation::{
+            ERROR_INVALID_HANDLE, INVALID_HANDLE_VALUE,
+        };
+        let error = windows_link_count(INVALID_HANDLE_VALUE).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(ERROR_INVALID_HANDLE.0 as i32));
+    }
     #[test]
     fn generated_state_ids_preserve_exact_identity_without_separator_collisions()
      {

@@ -53,7 +53,6 @@ import { listen } from '@tauri-apps/api/event'
 import { Effect, getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { type as getOsType } from '@tauri-apps/plugin-os'
-import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state'
 import {
     computed,
     defineAsyncComponent,
@@ -182,7 +181,12 @@ import {
 import { resolveAllBindings } from '@/helpers/shortcut-bindings'
 import { getSidebarExpanded, setSidebarExpanded } from '@/helpers/sidebar-state.ts'
 import { createStartupProgress } from '@/helpers/startup-progress'
-import { get_opening_command, initialize_state, set_discord_activity } from '@/helpers/state'
+import {
+    type DirectoryMoveWarning,
+    get_opening_command,
+    initialize_state,
+    set_discord_activity,
+} from '@/helpers/state'
 import { applyThemeRuntime, reapplyThemeRuntime } from '@/helpers/theme-pack-runtime'
 import {
     createThemePackPagesRefresher,
@@ -442,7 +446,11 @@ const {
     handleModpackDuplicateCreateAnyway,
     handleModpackDuplicateGoToInstance,
     fileDrop,
-} = setupProviders(notificationManager, popupNotificationManager, stateInitialization)
+} = setupProviders(
+    notificationManager,
+    popupNotificationManager,
+    stateInitialization.then(() => undefined),
+)
 
 const { offline, setSimulatedOffline } = useNetworkStatus()
 watch(
@@ -1104,6 +1112,20 @@ async function onImportFileReceived({
 }
 
 const messages = defineMessages({
+    unavailableRecoveryRecords: {
+        id: 'app.recovery.records-unavailable',
+        defaultMessage:
+            '{count, plural, one {# recovery record could not be read} other {# recovery records could not be read}}. The launcher kept the original files. Check that your previous and current data directories are available.',
+    },
+    directoryMoveIncompleteTitle: {
+        id: 'app.directory-move.incomplete.title',
+        defaultMessage: 'Some launcher folders were not moved',
+    },
+    directoryMoveIncompleteBody: {
+        id: 'app.directory-move.incomplete.body',
+        defaultMessage:
+            'The launcher could not find {folders} in {source}. It is now using {destination}.',
+    },
     updateInstalledToastTitle: {
         id: 'app.update.complete-toast.title',
         defaultMessage: 'Version {version} was successfully installed!',
@@ -1575,7 +1597,7 @@ async function applyThemeFromSettings(s: Awaited<ReturnType<typeof getSettings>>
 const queryClient = useQueryClient()
 useInstanceListUpdates(queryClient, handleError)
 
-async function setupApp() {
+async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
     const initialSettings = await getSettings()
     queryClient.setQueryData(appSettingsKeys.all, initialSettings)
     void downloadManager.start().catch(handleError)
@@ -1697,10 +1719,50 @@ async function setupApp() {
     }
     themeStore.shortcutBindings = resolveAllBindings()
     await localePreparation
+    const warning = directoryMoveWarning
+    if (
+        warning &&
+        !notificationManager
+            .getNotifications()
+            .some((notification) => notification.supportData?.directoryMoveWarningId === warning.id)
+    ) {
+        addNotification({
+            title: formatMessage(messages.directoryMoveIncompleteTitle),
+            text: formatMessage(messages.directoryMoveIncompleteBody, {
+                folders: warning.missing_folders.join(', '),
+                source: warning.source,
+                destination: warning.destination,
+            }),
+            type: 'warning',
+            autoCloseMs: null,
+            supportData: { directoryMoveWarningId: warning.id },
+        })
+    }
+    await warning_listener(async (e: WarningPayload) => {
+        if (e.kind === 'minecraft_crash') {
+            await minecraftCrashModal.value?.handleWarning(e)
+            return
+        }
+
+        if (e.kind === 'missing_java') {
+            if (e.java_version !== undefined) missingJavaModal.value?.show(e.java_version)
+            return
+        }
+
+        const unavailableRecords = /^RECOVERY_RECORDS_UNAVAILABLE (\d+)$/.exec(e.message)?.[1]
+        addNotification({
+            title: formatMessage(messages.warning),
+            text: unavailableRecords
+                ? formatMessage(messages.unavailableRecoveryRecords, {
+                      count: Number(unavailableRecords),
+                  })
+                : e.message,
+            type: 'warning',
+        })
+    })
     stateInitialized.value = true
     void nextTick(() => {
-        // The first rAF runs before the frame is painted; the second one runs
-        // after that paint, so deferred I/O cannot contend with it.
+        // Let the first populated frame paint and register warning listeners before deferred I/O.
         requestAnimationFrame(() => {
             requestAnimationFrame(() => {
                 invoke('frontend_ready').catch((error) => {
@@ -1750,23 +1812,6 @@ async function setupApp() {
         document.getElementsByTagName('html')[0].classList.add('windows')
     }
 
-    await warning_listener(async (e: WarningPayload) => {
-        if (e.kind === 'minecraft_crash') {
-            await minecraftCrashModal.value?.handleWarning(e)
-            return
-        }
-
-        if (e.kind === 'missing_java') {
-            if (e.java_version !== undefined) missingJavaModal.value?.show(e.java_version)
-            return
-        }
-
-        addNotification({
-            title: formatMessage(messages.warning),
-            text: e.message,
-            type: 'warning',
-        })
-    })
     await drop_classify_progress_listener((payload: DropClassifyProgressPayload) => {
         if (dropProcessingNotificationId.value === null) return
         const name = payload.currentItem?.split(/[/\\]/).pop() || 'file'
@@ -1918,7 +1963,7 @@ provide('previewUpdateAnnouncement', (version = null) => {
 
 const stateFailed = ref(false)
 stateInitialization
-    .then(() => {
+    .then((directoryMoveWarning) => {
         const scannerSettings = getMissingContentScannerSettings()
         void configureCurseForgeManualDownloadWatcher(
             scannerSettings.enabled,
@@ -1926,7 +1971,7 @@ stateInitialization
         ).catch((error) => {
             console.warn('Failed to configure manual-download watcher', error)
         })
-        setupApp().catch((err) => {
+        setupApp(directoryMoveWarning).catch((err) => {
             startupProgress.dispose()
             stateFailed.value = true
             console.error(err)
@@ -1972,7 +2017,6 @@ async function showBackupExitModalIfNeeded() {
 async function exitLauncher(force = false) {
     if (!force && (await showBackupExitModalIfNeeded())) return
     allowWindowClose = true
-    await saveWindowState(StateFlags.ALL)
     await invoke('exit_app', { force })
 }
 
@@ -1991,7 +2035,6 @@ async function closeWindowImmediately() {
 async function enterLightweightModeOnClose() {
     closeRequestInProgress.value = true
     try {
-        await saveWindowState(StateFlags.ALL)
         await invoke('lightweight_mode_enter')
     } catch (error) {
         allowWindowClose = false
@@ -2364,6 +2407,7 @@ const {
     // State
     isDragging,
     isProcessing,
+    confirmingDroppedModpack,
     batchActive,
     batchPhase,
     batchItems,
@@ -3630,6 +3674,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
     <ConfirmDropTypeModal
         ref="confirmDropModal"
         :key="batchGroupKey"
+        :busy="confirmingDroppedModpack"
         :classification="dropClassification"
         :file-name="dropFileName"
         @confirm="handleConfirmDropConfirm"

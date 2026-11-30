@@ -28,9 +28,14 @@ const UPDATE_SERVER_LATEST_URL: &str = "https://github.com/yuxiaoao/starryisle-L
 const UPDATE_SERVER_BETA_URL: &str = "https://github.com/yuxiaoao/starryisle-Launcher/releases/download/beta/latest.json";
 const UPDATE_SERVER_API: &str = "https://update.axlmc.org/api/versions";
 const UPDATE_ARTIFACT_BASE: &str = "https://dist.axlmc.org/";
+const GITHUB_RELEASE_BASE: &str =
+    "https://github.com/Axolotl-Launcher/Axolotl/releases/download/";
 const UPDATE_NODE_DNS: &str = "saas.sin.fan";
 const UPDATE_NODE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const UPDATE_NODE_PROBE_BYTES: u64 = 4 * 1024 * 1024;
+const UPDATE_NODE_PROBE_GRACE: Duration = Duration::from_secs(1);
+const MAX_UPDATE_NODES: usize = 3;
+const DEFAULT_UPDATE_ROUTE_RESERVE: Duration = Duration::from_secs(3 * 60);
 
 // Bound the whole transfer, including retries and range requests.
 const UPDATE_DOWNLOAD_TIMEOUT: std::time::Duration =
@@ -368,13 +373,26 @@ async fn artifact_signature(asset: &UpdateArtifact) -> Result<String> {
     if let Some(signature) = &asset.signature {
         return decode_artifact_signature(signature.as_bytes());
     }
-    let mut response = theseus::http_client_builder()
+    let client = theseus::http_client_builder()
         .user_agent(launcher_user_agent())
-        .timeout(UPDATE_DOWNLOAD_TIMEOUT)
-        .build()?
-        .get(format!("{}.sig", asset.url))
-        .send()
-        .await?;
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    match download_artifact_signature(&client, &asset.url).await {
+        Ok(signature) => Ok(signature),
+        Err(error) => match github_release_artifact_url(&asset.url) {
+            Some(url) => download_artifact_signature(&client, &url)
+                .await
+                .inspect_err(|failure| tracing::debug!(%error, %failure, "Both update signature routes failed")),
+            None => Err(error),
+        },
+    }
+}
+
+async fn download_artifact_signature(
+    client: &reqwest::Client,
+    url: &Url,
+) -> Result<String> {
+    let mut response = client.get(format!("{url}.sig")).send().await?;
     if !response.status().is_success() {
         return Err(Error::Network("This release has no signed update package. Please update the launcher manually.".into()).into());
     }
@@ -455,6 +473,32 @@ fn update_artifact_url(relative_path: &str) -> Result<Url> {
         );
     }
     Ok(url)
+}
+
+fn github_release_artifact_url(distribution: &Url) -> Option<Url> {
+    let origin = Url::parse(UPDATE_ARTIFACT_BASE).ok()?;
+    if distribution.origin() != origin.origin()
+        || distribution.query().is_some()
+        || distribution.fragment().is_some()
+    {
+        return None;
+    }
+    let mut segments = distribution.path_segments()?;
+    if segments.next()? != "dist" {
+        return None;
+    }
+    let version = segments.next()?;
+    let name = segments.next()?;
+    if segments.next().is_some()
+        || name.is_empty()
+        || !version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        || !version.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+')
+        })
+    {
+        return None;
+    }
+    Url::parse(&format!("{GITHUB_RELEASE_BASE}v{version}/{name}")).ok()
 }
 
 /// The Windows updater launches the NSIS installer and exits with
@@ -658,54 +702,65 @@ pub async fn get_update_size<R: Runtime>(
     Ok(content_length)
 }
 
-async fn select_update_node(
+async fn select_update_nodes(
     asset: &UpdateArtifact,
     proxy: &theseus::ProxyConfig,
-) -> Option<(reqwest::Client, SocketAddr)> {
-    let origin = Url::parse(UPDATE_ARTIFACT_BASE).ok()?;
+) -> Vec<(reqwest::Client, SocketAddr)> {
+    let origin = Url::parse(UPDATE_ARTIFACT_BASE)
+        .expect("the update distribution origin is a valid URL");
     if asset.url.origin() != origin.origin()
         || proxy.mode == theseus::ProxyMode::Custom
         || asset.size == 0
     {
-        return None;
+        return Vec::new();
     }
-    tokio::time::timeout(UPDATE_NODE_PROBE_TIMEOUT, async {
-        let addresses: HashSet<_> =
-            tokio::net::lookup_host((UPDATE_NODE_DNS, 443))
-                .await
-                .ok()?
-                .collect();
-        let host = origin.host_str()?;
-        let mut probes: FuturesUnordered<_> = addresses
-            .into_iter()
-            .filter_map(|address| {
-                let builder = theseus::http_client_builder()
-                    .user_agent(launcher_user_agent())
-                    .read_timeout(Duration::from_secs(15))
-                    .redirect(reqwest::redirect::Policy::none())
-                    .no_gzip()
-                    .no_brotli()
-                    .no_deflate()
-                    .no_zstd()
-                    .resolve(host, address);
-                let client = proxy.apply(builder).ok()?.build().ok()?;
-                Some(async move {
-                    probe_update_node(&client, asset, address)
-                        .await
-                        .map(|()| (client, address))
-                })
-            })
-            .collect();
-        // The first complete sample wins because all nodes transfer the same bytes.
-        while let Some(result) = probes.next().await {
-            if result.is_some() {
-                return result;
-            }
-        }
-        None
-    })
+    let mut deadline = Instant::now() + UPDATE_NODE_PROBE_TIMEOUT;
+    let Ok(Ok(addresses)) = tokio::time::timeout_at(
+        deadline,
+        tokio::net::lookup_host((UPDATE_NODE_DNS, 443)),
+    )
     .await
-    .ok()?
+    else {
+        return Vec::new();
+    };
+    let addresses: HashSet<_> = addresses.collect();
+    let Some(host) = origin.host_str() else {
+        return Vec::new();
+    };
+    let mut probes: FuturesUnordered<_> = addresses
+        .into_iter()
+        .filter_map(|address| {
+            let builder = theseus::http_client_builder()
+                .user_agent(launcher_user_agent())
+                .read_timeout(Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
+                .no_gzip()
+                .no_brotli()
+                .no_deflate()
+                .no_zstd()
+                .resolve(host, address);
+            let client = proxy.apply(builder).ok()?.build().ok()?;
+            Some(async move {
+                probe_update_node(&client, asset, address)
+                    .await
+                    .map(|()| (client, address))
+            })
+        })
+        .collect();
+    let mut selected = Vec::new();
+    while let Ok(Some(result)) =
+        tokio::time::timeout_at(deadline, probes.next()).await
+    {
+        let Some(node) = result else { continue };
+        if selected.is_empty() {
+            deadline = deadline.min(Instant::now() + UPDATE_NODE_PROBE_GRACE);
+        }
+        selected.push(node);
+        if selected.len() == MAX_UPDATE_NODES {
+            break;
+        }
+    }
+    selected
 }
 
 async fn probe_update_node(
@@ -789,22 +844,23 @@ async fn download_update_artifact(
     progress: &mut FetchProgressFn<'_>,
 ) -> Result<Vec<u8>> {
     let state = theseus::State::get().await?;
-    let node = match state.proxy_config().await {
-        Ok(proxy) => select_update_node(asset, &proxy).await,
-        Err(_) => None,
-    };
-    let bytes = tokio::time::timeout(
-        UPDATE_DOWNLOAD_TIMEOUT,
+    let deadline = Instant::now() + UPDATE_DOWNLOAD_TIMEOUT;
+    let bytes = tokio::time::timeout_at(
+        deadline,
         async {
-            if let Some(client) = node {
-                match download_from_update_node(client, asset, progress).await {
-                    Ok(bytes) => return Ok::<_, crate::api::TheseusSerializableError>(bytes),
-                    Err(error) => tracing::warn!(?error, "Selected update node failed; using the default download route"),
-                }
+            let nodes = match state.proxy_config().await {
+                Ok(proxy) => select_update_nodes(asset, &proxy).await,
+                Err(_) => Vec::new(),
+            };
+            let node_deadline = deadline - DEFAULT_UPDATE_ROUTE_RESERVE;
+            if let Some(bytes) = download_from_update_nodes(nodes, asset, progress, node_deadline).await {
+                return Ok::<_, crate::api::TheseusSerializableError>(bytes);
             }
+            tracing::debug!(url = %asset.url, "Downloading update over the default distribution route");
             let directory = tempfile::tempdir().map_err(Error::Io)?;
             let destination = directory.path().join("update");
             let request = DownloadRequest::new(asset.url.as_str(), ResourceClass::Other)
+                .with_candidate_urls(github_release_artifact_url(&asset.url).map(|url| url.to_string()))
                 .with_integrity(Integrity {
                     size: Some(asset.size),
                     sha256: Some(asset.sha256.clone()),
@@ -828,6 +884,38 @@ async fn download_update_artifact(
         .into());
     }
     Ok(bytes)
+}
+
+async fn download_from_update_nodes(
+    nodes: Vec<(reqwest::Client, SocketAddr)>,
+    asset: &UpdateArtifact,
+    progress: &mut FetchProgressFn<'_>,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
+    let total = nodes.len();
+    for (index, node) in nodes.into_iter().enumerate() {
+        let address = node.1;
+        let attempt = index + 1;
+        tracing::debug!(%address, attempt, total, "Downloading update from a distribution node");
+        // The client's read timeout catches stalls. All nodes share the
+        // remaining time before the default route must get its turn.
+        match tokio::time::timeout_at(
+            deadline,
+            download_from_update_node(node, asset, progress),
+        )
+        .await
+        {
+            Ok(Ok(bytes)) => return Some(bytes),
+            Ok(Err(error)) => {
+                tracing::warn!(%address, attempt, total, ?error, "Update distribution node failed")
+            }
+            Err(_) => {
+                tracing::warn!(%address, attempt, total, "Update distribution node budget expired");
+                break;
+            }
+        }
+    }
+    None
 }
 
 fn verify_update_signature(
@@ -1199,19 +1287,53 @@ pub async fn install_linux_package(
             .args(args)
             .arg(install_path)
             .output()
+            .map_err(|error| {
+                std::io::Error::new(
+                    error.kind(),
+                    format!("Could not start pkexec for {program}: {error}"),
+                )
+            })
     })
     .await?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(catalog_error(format!(
-            "{program} {} failed: {}",
-            args.join(" "),
-            stderr.trim()
+        return Err(catalog_error(package_install_failure(
+            program,
+            output.status.code(),
+            &output.stderr,
+            &output.stdout,
         )));
     }
 
     Ok(())
+}
+
+fn package_install_failure(
+    program: &str,
+    code: Option<i32>,
+    stderr: &[u8],
+    stdout: &[u8],
+) -> String {
+    let reason = match code {
+        Some(126) => "the authorization request was dismissed",
+        Some(127) => {
+            "authorization failed or the package manager could not start"
+        }
+        _ => "the package manager command failed",
+    };
+    let status = code.map_or_else(
+        || "terminated without an exit code".into(),
+        |code| format!("exit code {code}"),
+    );
+    let stderr = String::from_utf8_lossy(stderr);
+    let stdout = String::from_utf8_lossy(stdout);
+    let detail = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .find(|output| !output.is_empty())
+        .unwrap_or("No output was reported.");
+    format!(
+        "{program} installation via pkexec failed ({status}). {reason}. {detail}"
+    )
 }
 
 /// Owns the private package until the consumer completes. Keeping creation and
@@ -1261,9 +1383,10 @@ fn write_package_exclusively(
 mod tests {
     use super::{
         LinuxHost, UPDATE_SERVER_API, UpdateMethod, VersionEntry,
-        dpkg_list_contains, linux_update_method, select_package_artifact,
-        select_portable_artifact, select_update_artifact, update_artifact_url,
-        update_endpoint, verify_update_signature, with_staged_package,
+        dpkg_list_contains, github_release_artifact_url, linux_update_method,
+        select_package_artifact, select_portable_artifact,
+        select_update_artifact, update_artifact_url, update_endpoint,
+        verify_update_signature, with_staged_package,
         write_package_exclusively,
     };
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -1312,6 +1435,120 @@ mod tests {
             );
             assert_eq!(result.is_some(), accepted);
         }
+    }
+
+    #[tokio::test]
+    async fn update_download_tries_another_node_after_a_short_body() {
+        use sha2::{Digest, Sha256};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        async fn serve(listener: TcpListener, body: &'static str) {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"GET /update HTTP/1.1\r\n"));
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{body}"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+
+        let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let nodes = [&first, &second]
+            .into_iter()
+            .map(|listener| {
+                let address = listener.local_addr().unwrap();
+                let client = theseus::http_client_builder()
+                    .no_proxy()
+                    .resolve("update.test", address)
+                    .build()
+                    .unwrap();
+                (client, address)
+            })
+            .collect();
+        let asset = super::UpdateArtifact {
+            url: "http://update.test/update".parse().unwrap(),
+            sha256: format!("{:x}", Sha256::digest(b"test")),
+            size: 4,
+            signature: None,
+        };
+        let mut progress: Box<super::FetchProgressFn<'_>> =
+            Box::new(|_, _| Box::pin(async { Ok(()) }));
+        let (bytes, (), ()) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::join!(
+                    super::download_from_update_nodes(
+                        nodes,
+                        &asset,
+                        &mut progress,
+                        super::Instant::now()
+                            + std::time::Duration::from_secs(5),
+                    ),
+                    serve(first, "te"),
+                    serve(second, "test"),
+                )
+            })
+            .await
+            .expect("a truncated first node must lead to a second request");
+        assert_eq!(bytes.as_deref(), Some(b"test".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn update_download_keeps_a_node_while_its_body_is_progressing() {
+        use sha2::{Digest, Sha256};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = theseus::http_client_builder()
+            .no_proxy()
+            .read_timeout(std::time::Duration::from_millis(500))
+            .build()
+            .unwrap();
+        let asset = super::UpdateArtifact {
+            url: format!("http://{address}/update").parse().unwrap(),
+            sha256: format!("{:x}", Sha256::digest(b"test")),
+            size: 4,
+            signature: None,
+        };
+        let mut progress: Box<super::FetchProgressFn<'_>> =
+            Box::new(|_, _| Box::pin(async { Ok(()) }));
+        let serve = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n").await.unwrap();
+            for byte in b"test" {
+                if stream.write_all(&[*byte]).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+            }
+        };
+        let deadline =
+            super::Instant::now() + std::time::Duration::from_secs(5);
+        let (bytes, ()) = tokio::time::timeout_at(deadline, async {
+            tokio::join!(
+                super::download_from_update_nodes(
+                    vec![(client, address)],
+                    &asset,
+                    &mut progress,
+                    deadline
+                ),
+                serve,
+            )
+        })
+        .await
+        .expect(
+            "the progressing transfer must finish within the shared budget",
+        );
+        assert_eq!(bytes.as_deref(), Some(b"test".as_slice()));
     }
 
     fn probe_exit_command(code: u8) -> tokio::process::Command {
@@ -1667,6 +1904,36 @@ mod tests {
         assert_eq!((rpm.variant, rpm.program), ("rpm", "rpm"));
     }
 
+    #[test]
+    fn package_install_failures_keep_authorization_status_and_available_output()
+    {
+        use super::package_install_failure;
+
+        let dismissed = package_install_failure("apt", Some(126), b"", b"");
+        assert!(dismissed.contains("exit code 126"));
+        assert!(dismissed.contains("authorization request was dismissed"));
+        assert!(dismissed.contains("No output was reported"));
+
+        let denied =
+            package_install_failure("apt", Some(127), b"\n", b"Denied\n");
+        assert!(denied.contains("exit code 127"));
+        assert!(denied.contains("authorization failed"));
+        assert!(denied.ends_with("Denied"));
+
+        let apt = package_install_failure(
+            "apt",
+            Some(100),
+            b"APT error",
+            b"Progress",
+        );
+        assert!(apt.contains("exit code 100"));
+        assert!(apt.ends_with("APT error"));
+        assert!(
+            package_install_failure("rpm", None, b"", b"")
+                .contains("terminated without an exit code")
+        );
+    }
+
     /// Primary artifact shape emitted by the catalog generator. The live API
     /// can additionally return sidecar entries, which selection does not require.
     fn linux_release() -> VersionEntry {
@@ -1930,6 +2197,29 @@ mod tests {
             assert_eq!(
                 url.path().trim_start_matches('/'),
                 path.trim_start_matches('/')
+            );
+        }
+    }
+
+    #[test]
+    fn github_fallback_preserves_the_catalog_version_and_artifact_name() {
+        let url = update_artifact_url(
+            "dist/1.11.2-beta.3/Axolotl%20Launcher.nsis.zip",
+        )
+        .unwrap();
+        assert_eq!(
+            github_release_artifact_url(&url).unwrap().as_str(),
+            "https://github.com/Axolotl-Launcher/Axolotl/releases/download/v1.11.2-beta.3/Axolotl%20Launcher.nsis.zip",
+        );
+        for value in [
+            "https://example.test/dist/1.11.2/file.zip",
+            "https://dist.axlmc.org/dist/1.11.2/extra/file.zip",
+            "https://dist.axlmc.org/dist/unversioned/file.zip",
+            "https://dist.axlmc.org/dist/1.11.2/file.zip?key=value",
+        ] {
+            assert!(
+                github_release_artifact_url(&url::Url::parse(value).unwrap())
+                    .is_none()
             );
         }
     }

@@ -15,6 +15,8 @@ use std::{
     time::Duration,
 };
 const RECORD_BUDGET: Duration = Duration::from_secs(15);
+static STARTUP_INSPECTION: OnceLock<tokio::sync::watch::Receiver<bool>> =
+    OnceLock::new();
 static IMPORT_DONE: AtomicBool = AtomicBool::new(false);
 static FAIL_OK: OnceLock<DashSet<String>> = OnceLock::new();
 pub(crate) fn fail_ok(instance_id: &str) -> bool {
@@ -57,17 +59,32 @@ pub(crate) async fn before_launch(state: Arc<State>, instance_id: &str) {
     }
 }
 
-pub(crate) async fn run_at_startup(state: Arc<State>) {
-    let (send, mut receive) = tokio::sync::oneshot::channel();
-    let worker = Arc::clone(&state);
-    state.spawn_background(async move {
-        if let Err(error) = recovery_documents::interpret_all(&worker.pool).await {
-            tracing::warn!(%error, "Some recovery records remain opaque; other records continue");
-        }
-        let _ = send.send(());
-    });
-    match tokio::time::timeout(RECORD_BUDGET, &mut receive).await {
-        Ok(Ok(())) => execute_pending(&state).await,
+pub(crate) async fn start(state: Arc<State>) {
+    let mut inspection = STARTUP_INSPECTION
+        .get_or_init(|| {
+            let (complete, inspection) = tokio::sync::watch::channel(false);
+            let worker = Arc::clone(&state);
+            state.spawn_background(async move {
+                phases(
+                    async {
+                        if let Err(error) = recovery_documents::rebind_copied_history(
+                            &worker.pool, &worker.directories.settings_dir, &worker.directories.config_dir,
+                        ).await {
+                            tracing::warn!(%error, "Could not rebind history copied with the launcher data directory");
+                        }
+                        recovery_documents::interpret_all(&worker.pool).await
+                    },
+                    move || { complete.send_replace(true); },
+                    |result| async {
+                        tokio::join!(execute_pending(&worker), notify_unavailable(result));
+                    },
+                ).await;
+            });
+            inspection
+        })
+        .clone();
+    match record_phase(inspection.wait_for(|done| *done)).await {
+        Ok(Ok(_)) => {}
         Ok(Err(error)) => {
             tracing::warn!(%error, "Startup recovery record inspection stopped")
         }
@@ -75,13 +92,6 @@ pub(crate) async fn run_at_startup(state: Arc<State>) {
             tracing::warn!(
                 "Recovery record inspection exceeded the startup budget; continuing in background"
             );
-            let worker = Arc::clone(&state);
-            state.spawn_background(async move {
-                // The delayed pass must not write alongside the other startup steps.
-                if receive.await.is_ok() && State::get().await.is_ok() {
-                    execute_pending(&worker).await;
-                }
-            });
         }
     }
 }
@@ -103,21 +113,43 @@ async fn execute_pending(state: &State) {
     }
 }
 
-#[cfg(test)]
+async fn notify_unavailable(result: crate::Result<usize>) {
+    match result {
+        Ok(unavailable) if unavailable > 0 => {
+            tracing::warn!(
+                unavailable,
+                "Some recovery records could not be read; their originals were retained"
+            );
+            if super::super::FRONTEND_READY
+                .wait(Duration::from_secs(60))
+                .await
+            {
+                let _ = crate::event::emit::emit_warning(&format!(
+                    "RECOVERY_RECORDS_UNAVAILABLE {unavailable}"
+                ))
+                .await;
+            }
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(%error, "Recovery records could not be inspected")
+        }
+    }
+}
+
 async fn phases<T, F, G>(
     interpret: F,
-    report: tokio::sync::oneshot::Sender<T>,
-    execute: G,
+    report: impl FnOnce(),
+    execute: impl FnOnce(T) -> G,
 ) where
     F: std::future::Future<Output = T>,
     G: std::future::Future<Output = ()>,
 {
     let result = interpret.await;
-    let _ = report.send(result);
-    execute.await;
+    report();
+    execute(result).await;
 }
 
-#[cfg(test)]
 async fn record_phase<F: std::future::Future>(
     records: F,
 ) -> Result<F::Output, tokio::time::error::Elapsed> {
@@ -133,8 +165,10 @@ mod tests {
         let (send, receive) = tokio::sync::oneshot::channel();
         let worker = tokio::spawn(phases(
             async { tokio::time::sleep(Duration::from_secs(5)).await },
-            send,
-            async { tokio::time::sleep(Duration::from_secs(20)).await },
+            || {
+                let _ = send.send(());
+            },
+            |()| async { tokio::time::sleep(Duration::from_secs(20)).await },
         ));
         record_phase(receive).await.unwrap().unwrap();
         assert_eq!(start.elapsed(), Duration::from_secs(5));
@@ -146,8 +180,10 @@ mod tests {
         let (send, receive) = tokio::sync::oneshot::channel();
         let worker = tokio::spawn(phases(
             async { tokio::time::sleep(Duration::from_secs(30)).await },
-            send,
-            async { tokio::time::sleep(Duration::from_secs(20)).await },
+            || {
+                let _ = send.send(());
+            },
+            |()| async { tokio::time::sleep(Duration::from_secs(20)).await },
         ));
         assert!(record_phase(receive).await.is_err());
         worker.await.unwrap();

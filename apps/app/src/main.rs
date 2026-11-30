@@ -246,7 +246,7 @@ fn is_skin_editor_referer(
 async fn initialize_state(
     app: tauri::AppHandle,
     frontend_timing: Option<FrontendStartupTiming>,
-) -> api::Result<()> {
+) -> api::Result<Option<theseus::state::DirectoryMoveWarning>> {
     startup_phase("initialize_received");
     if let Some(timing) = frontend_timing {
         tracing::info!(
@@ -263,12 +263,15 @@ async fn initialize_state(
     }
     tracing::info!("Initializing app event state...");
     theseus::EventState::init(app.clone()).await?;
+    startup_phase("event_state_initialized");
 
     tracing::info!("Initializing app state...");
     State::init(app.config().identifier.clone()).await?;
+    startup_phase("launcher_state_initialized");
     api::resources::initialize_content_refresh_events(&app).await?;
     api::mcp::initialize(&app).await;
     api::observability_mcp::initialize(&app).await;
+    startup_phase("app_services_initialized");
     let anti_piracy_app = app.clone();
     tauri::async_runtime::spawn(async move {
         let status = theseus::anti_piracy::check_region().await;
@@ -278,6 +281,27 @@ async fn initialize_state(
             tracing::warn!(%error, "Could not notify frontend of offline account eligibility");
         }
     });
+    // A recreated webview must not recover or interrupt backup operations a second time.
+    static BACKUP_STARTUP: tokio::sync::OnceCell<()> =
+        tokio::sync::OnceCell::const_new();
+    BACKUP_STARTUP.get_or_try_init(|| async {
+        startup_phase("backup_repository_recovery_started");
+        theseus::instance::recover_backup_repository().await?;
+        startup_phase("backup_repository_recovery_completed");
+        tauri::async_runtime::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if let Some(state) = State::get_if_initialized()
+                && let Err(error) = state.maintain_database_backups().await
+            {
+                tracing::warn!(%error, "Failed to prune old database backups");
+            }
+            if let Err(error) = theseus::instance::maintain_backup_repository().await {
+                tracing::warn!(%error, "Failed to maintain the instance backup repository");
+            }
+        });
+        Ok::<(), theseus::Error>(())
+    }).await?;
+
     // The logger starts before the database is available, so the stored level
     // is applied here once settings can be read. Beta keeps enough detail for
     // diagnostics by requiring DEBUG or TRACE.
@@ -319,6 +343,7 @@ async fn initialize_state(
             tracing::warn!("Could not read the stored log level: {error}");
         }
     }
+    startup_phase("startup_log_level_resolved");
 
     let state = State::get().await?;
     // Do not start accepting group writes until the legacy import succeeds.
@@ -326,6 +351,7 @@ async fn initialize_state(
     // this error would let a fallback Favorites-only store overwrite groups
     // that still exist in SQLite.
     theseus::state::instance_groups::ensure_imported(&state).await?;
+    startup_phase("instance_groups_initialized");
 
     app.asset_protocol_scope()
         .allow_directory(state.directories.caches_dir(), true)?;
@@ -343,7 +369,7 @@ async fn initialize_state(
         .allow_directory(state.directories.servers_dir(), true)?;
 
     startup_phase("initialize_completed");
-    Ok(())
+    Ok(state.directory_move_warning().cloned())
 }
 
 #[tracing::instrument(skip_all, level = "info")]
@@ -1217,7 +1243,7 @@ fn main() {
                         exit_barrier::cap_for(intent),
                     );
                     if let Some(_pass) = pass {
-                        exit_barrier::watch_hard_cap(exit_losses);
+                        exit_barrier::watch_hard_cap();
                         run_exit_steps(app);
                         // Steps 6–7 still get the ordinary cap after a
                         // restart's extended pass. An update is disarmed until
@@ -1242,7 +1268,7 @@ fn main() {
                         exit_barrier::cap_for(intent),
                     );
                     if let Some(_pass) = pass {
-                        exit_barrier::watch_hard_cap(exit_losses);
+                        exit_barrier::watch_hard_cap();
                         run_exit_steps(app);
                     }
                 }

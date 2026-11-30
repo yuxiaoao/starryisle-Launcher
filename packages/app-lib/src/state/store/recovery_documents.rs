@@ -626,6 +626,17 @@ pub(crate) async fn backup(
     snapshot: &Path,
     staging: &Path,
 ) -> crate::Result<()> {
+    backup_with_directory_hook(snapshot, staging, |_| {}).await
+}
+
+async fn backup_with_directory_hook<F>(
+    snapshot: &Path,
+    staging: &Path,
+    mut before_directory_read: F,
+) -> crate::Result<()>
+where
+    F: FnMut(&Path),
+{
     let snapshot =
         crate::state::db_backup::sqlite_native_path(snapshot).await?;
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -641,7 +652,11 @@ pub(crate) async fn backup(
         return Ok(());
     }
     let records:Vec<(String,String,Option<String>,i64,String,String,bool)>=sqlx::query_as("SELECT kind,id,instance_id,revision,object_path,sha256,deleted FROM main.operation_publications ORDER BY kind,id").fetch_all(&mut *connection).await?;
+    drop(connection);
+    pool.close().await;
     let destination = staging.join("operation-records");
+    let mut directories =
+        std::collections::BTreeMap::<&Path, Vec<&Path>>::new();
     for (_, _, _, _, path, _, deleted) in &records {
         if *deleted {
             continue;
@@ -650,65 +665,80 @@ pub(crate) async fn backup(
         let parent = path
             .parent()
             .ok_or_else(|| invalid("Operation envelope parent unavailable"))?;
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or_else(|| invalid("Operation envelope filename invalid"))?;
-        let folder = destination.join(crate::state::recovery::record::digest(
-            path.to_string_lossy().as_bytes(),
-        ));
-        // The live instance may be removed after the core snapshot was frozen.
-        // Missing selected files invalidate this backup; retaining only their
-        // SQL references would falsely advertise a complete recovery source.
+        directories.entry(parent).or_default().push(path);
+    }
+    for (parent, paths) in directories {
+        // Legacy imports can put thousands of generations in one directory.
+        // Index its names once, then visit only each selected stem's range.
+        before_directory_read(parent);
         let mut entries = tokio::fs::read_dir(parent).await?;
-        let mut envelope = None;
-        let mut previous_envelope = false;
-        let previous_name = format!(
-            "{}.previous",
-            path.file_name()
-                .expect("envelope filename")
-                .to_string_lossy()
-        );
+        let mut files = std::collections::BTreeMap::new();
         while let Some(entry) = entries.next_entry().await? {
             let name = entry.file_name();
-            if !name.to_string_lossy().starts_with(stem)
-                || name.to_string_lossy().ends_with(".lock")
-                || !entry.file_type().await?.is_file()
+            if !name.to_string_lossy().ends_with(".lock") {
+                files.insert(name, entry);
+            }
+        }
+        for path in paths {
+            let stem =
+                path.file_stem().and_then(|stem| stem.to_str()).ok_or_else(
+                    || invalid("Operation envelope filename invalid"),
+                )?;
+            let folder =
+                destination.join(crate::state::recovery::record::digest(
+                    path.to_string_lossy().as_bytes(),
+                ));
+            let mut envelope = None;
+            let mut previous_envelope = false;
+            let previous_name = format!(
+                "{}.previous",
+                path.file_name()
+                    .expect("envelope filename")
+                    .to_string_lossy()
+            );
+            for (name, entry) in
+                files.range(std::ffi::OsString::from(stem)..).take_while(
+                    |(name, _)| name.to_string_lossy().starts_with(stem),
+                )
             {
-                continue;
-            }
-            if entry.path() == path {
-                envelope = Some((entry.path(), folder.join(name)));
-                continue;
-            }
-            if name.to_string_lossy() == previous_name {
-                previous_envelope = true;
-            }
-            crate::state::persistence::document::write_blob(
-                &folder.join(name),
-                crate::state::recovery::record::bounded(
-                    &entry.path(),
-                    2 * 1024 * 1024,
+                if !entry.file_type().await?.is_file() {
+                    continue;
+                }
+                if entry.path() == path {
+                    envelope = Some((entry.path(), folder.join(name)));
+                    continue;
+                }
+                if name.to_string_lossy() == previous_name {
+                    previous_envelope = true;
+                }
+                crate::state::persistence::document::write_blob(
+                    &folder.join(name),
+                    crate::state::recovery::record::bounded(
+                        &entry.path(),
+                        2 * 1024 * 1024,
+                    )
+                    .await?,
                 )
-                .await?,
-            )
-            .await?;
-        }
-        if envelope.is_none() && !previous_envelope {
-            return Err(invalid(
-                "Selected operation envelope disappeared during backup",
-            ));
-        }
-        if let Some((source, target)) = envelope {
-            crate::state::persistence::document::write_blob(
-                &target,
-                crate::state::recovery::record::bounded(
-                    &source,
-                    2 * 1024 * 1024,
+                .await?;
+            }
+            // The live instance may be removed after the core snapshot was
+            // frozen. Missing selected files must invalidate this backup.
+            if envelope.is_none() && !previous_envelope {
+                return Err(invalid(
+                    "Selected operation envelope disappeared during backup",
+                ));
+            }
+            if let Some((source, target)) = envelope {
+                crate::state::persistence::document::write_blob(
+                    &target,
+                    crate::state::recovery::record::bounded(
+                        &source,
+                        2 * 1024 * 1024,
+                    )
+                    .await?,
                 )
-                .await?,
-            )
-            .await?;
+                .await?;
+            }
         }
     }
     crate::state::persistence::document::write_json(
@@ -808,8 +838,9 @@ pub(crate) async fn import_legacy_with_progress(
     if let Some(source) = &source {
         let frozen: Value =
             serde_json::from_str(include_str!("database_baseline.json"))?;
+        // The optional task archive has no recovery or file obligations.
         let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM sqlite_schema WHERE type='table'",
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name COLLATE NOCASE <> 'task_history'",
         )
         .fetch_all(source)
         .await?;
@@ -1041,14 +1072,121 @@ pub(crate) async fn strict_all<T: DeserializeOwned>(
     Ok(rows)
 }
 
-pub(crate) async fn interpret_all(
+/// Recover paths copied with the data root while keeping active file work
+/// fenced. A matching envelope authenticates the publication's identity, not
+/// the absolute paths that may still be embedded in pending file work.
+pub(crate) async fn rebind_copied_history(
     pool: &sqlx::SqlitePool,
+    settings_root: &Path,
+    content_root: &Path,
 ) -> crate::Result<()> {
     let mut connection = pool.acquire().await?;
     if !active(&mut connection).await? {
         return Ok(());
     }
+    let records: Vec<(String, String, Option<String>, i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT p.kind,p.id,p.instance_id,p.revision,p.object_path,p.sha256,i.path \
+         FROM main.operation_publications p \
+         LEFT JOIN instances.instances i ON i.id=p.instance_id AND i.symlink_target IS NULL \
+             AND i.game_dir_override IS NULL AND i.linked_dot_minecraft IS NULL \
+             AND NOT EXISTS(SELECT 1 FROM main.operation_detached_owners d WHERE d.instance_id=i.id) \
+         WHERE p.deleted=0 AND p.kind IN ('install_jobs','resource_operation_plans','resource_entry_graphs') \
+             AND NOT EXISTS(SELECT 1 FROM main.operation_opaque o WHERE o.kind=p.kind)",
+    ).fetch_all(&mut *connection).await?;
+    drop(connection);
+    let settings = tokio::fs::canonicalize(settings_root).await?;
+    let profiles_dir = Path::new(crate::state::INSTANCES_FOLDER_NAME);
+    let profiles_root = content_root.join(profiles_dir);
+    let profiles = tokio::fs::canonicalize(&profiles_root).await.ok();
+    for (kind, key, owner, revision, old, hash, profile) in records {
+        let old_path = Path::new(&old);
+        if !old_path.is_absolute()
+            || !matches!(tokio::fs::symlink_metadata(old_path).await, Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        let external = Path::new(crate::state::layout::EXTERNAL_OPERATIONS)
+            .join(crate::state::instances::manifest::id_key(
+                owner.as_deref().unwrap_or("_launcher"),
+            ))
+            .join("operations");
+        let Some(filename) = old_path.file_name().filter(|_| {
+            old_path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+        }) else {
+            continue;
+        };
+        let candidate = if old_path.ends_with(external.join(filename)) {
+            let relative = external.join(filename);
+            Some((settings_root.join(&relative), settings.join(relative)))
+        } else {
+            profiles.as_ref().zip(profile.as_deref()).and_then(
+                |(profiles, profile)| {
+                    let relative = crate::util::io::safe_relative_join(
+                        Path::new(""),
+                        profile,
+                    )
+                    .ok()?
+                    .join(".axolotl/operations")
+                    .join(filename);
+                    old_path.ends_with(profiles_dir.join(&relative)).then(
+                        || {
+                            (
+                                profiles_root.join(&relative),
+                                profiles.join(relative),
+                            )
+                        },
+                    )
+                },
+            )
+        };
+        let Some((candidate, canonical_candidate)) = candidate else {
+            continue;
+        };
+        // Canonical equality also excludes junctions or links below the
+        // current roots. The envelope reader checks every shard separately.
+        if !matches!(tokio::fs::canonicalize(&candidate).await, Ok(path) if path == canonical_candidate)
+        {
+            continue;
+        }
+        let read = |path| {
+            crate::state::recovery::record::read(
+                path,
+                &hash,
+                &kind,
+                &key,
+                owner.as_deref(),
+                revision,
+            )
+        };
+        let Ok(value) = read(&candidate).await else {
+            continue;
+        };
+        if validate_value(&kind, &value).is_err()
+            || has_file_obligation(&kind, &value)
+            || (kind == "resource_operation_plans"
+                && value["queued"].as_bool() != Some(false)
+                && value["completed"].as_bool() != Some(true))
+            || read(old_path).await.is_ok()
+        {
+            continue;
+        }
+        sqlx::query("UPDATE main.operation_publications SET object_path=? WHERE kind=? AND id=? AND revision=? AND sha256=? AND object_path=? AND deleted=0")
+            .bind(candidate.to_string_lossy().as_ref()).bind(kind).bind(key).bind(revision).bind(hash).bind(old).execute(pool).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn interpret_all(
+    pool: &sqlx::SqlitePool,
+) -> crate::Result<usize> {
+    let mut connection = pool.acquire().await?;
+    if !active(&mut connection).await? {
+        return Ok(0);
+    }
     let keys:Vec<(String,String,Option<String>)>=sqlx::query_as("SELECT kind,id,instance_id FROM main.operation_publications WHERE deleted=0").fetch_all(&mut *connection).await?;
+    let mut unavailable = 0;
     for (kind, key, owner) in keys {
         let interpreted = async {
             let value: Value = read(&mut connection, &kind, &key)
@@ -1063,10 +1201,11 @@ pub(crate) async fn interpret_all(
         }
         .await;
         if let Err(error) = interpreted {
-            tracing::warn!(%kind,%key,?owner,%error,"Record preserved; interpretation failed locally");
+            unavailable += 1;
+            tracing::debug!(%kind,%key,?owner,%error,"Record preserved; interpretation failed locally");
         }
     }
-    Ok(())
+    Ok(unavailable)
 }
 
 /// Rebind only byte-identical immutable records after the content tree moved.
@@ -1342,19 +1481,6 @@ async fn capture_legacy(
         .await?;
     }
     let quoted_table = format!("\"{}\"", table.replace('"', "\"\""));
-    let size_expression = columns
-        .iter()
-        .map(|column| {
-            format!("COALESCE(length(\"{}\"),0)", column.replace('"', "\"\""))
-        })
-        .collect::<Vec<_>>()
-        .join("+");
-    let oversized:bool=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT EXISTS(SELECT 1 FROM {quoted_table} WHERE ({size_expression})>16777216)"))).fetch_one(&mut *connection).await?;
-    if oversized {
-        return Err(invalid(
-            "Legacy operation row exceeds bounded import; original database retained",
-        ));
-    }
     let mut rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT * FROM {quoted_table}"
     )))
@@ -1507,6 +1633,118 @@ mod tests {
             .into_iter()
             .find(|record| record.1 == key)
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn startup_reports_unreadable_publications_without_tombstoning_them()
+    {
+        let (root, pool, _) = removal_fixture().await;
+        let missing = root.path().join("does-not-exist.json");
+        sqlx::query("INSERT INTO main.operation_publications(kind,id,revision,object_path,sha256) VALUES('install_jobs','missing',1,?,'unavailable')")
+            .bind(missing.to_string_lossy().as_ref()).execute(&pool).await.unwrap();
+        assert_eq!(interpret_all(&pool).await.unwrap(), 1);
+        let deleted: bool = sqlx::query_scalar("SELECT deleted FROM main.operation_publications WHERE id='missing'")
+            .fetch_one(&pool).await.unwrap();
+        assert!(!deleted);
+    }
+
+    #[tokio::test]
+    async fn copied_history_rebinds_only_verified_records_without_pending_file_work()
+     {
+        let (root, pool, profile) = removal_fixture().await;
+        let previous = tempfile::tempdir().unwrap();
+        let managed = profile.join(".axolotl/operations");
+        let external = Path::new(crate::state::layout::EXTERNAL_OPERATIONS)
+            .join(crate::state::instances::manifest::id_key("other"))
+            .join("operations");
+        tokio::fs::create_dir_all(&managed).await.unwrap();
+        tokio::fs::create_dir_all(root.path().join(&external))
+            .await
+            .unwrap();
+
+        for (id, owner, relative, queued, corrupt) in [
+            (
+                "managed",
+                "first",
+                PathBuf::from("profiles/first/.axolotl/operations"),
+                false,
+                false,
+            ),
+            ("external", "other", external, false, false),
+            (
+                "pending",
+                "first",
+                PathBuf::from("profiles/first/.axolotl/operations"),
+                true,
+                false,
+            ),
+            (
+                "corrupt",
+                "first",
+                PathBuf::from("profiles/first/.axolotl/operations"),
+                false,
+                true,
+            ),
+        ] {
+            let kind = "resource_operation_plans";
+            let relative = relative.join(format!("{id}.json"));
+            let candidate = root.path().join(&relative);
+            let hash = crate::state::recovery::record::write(
+                &candidate, kind, id, Some(owner), 1,
+                json!({"instance_id": owner, "payload": "{}", "queued": queued, "completed": false}),
+            ).await.unwrap();
+            sqlx::query("INSERT INTO main.operation_publications(kind,id,instance_id,revision,object_path,sha256) VALUES(?,?,?,1,?,?)")
+                .bind(kind).bind(id).bind(owner).bind(previous.path().join(&relative).to_string_lossy().as_ref())
+                .bind(if corrupt { "bad-hash" } else { &hash }).execute(&pool).await.unwrap();
+        }
+
+        rebind_copied_history(&pool, root.path(), root.path())
+            .await
+            .unwrap();
+
+        for id in ["managed", "external", "pending", "corrupt"] {
+            let path: String = sqlx::query_scalar("SELECT object_path FROM main.operation_publications WHERE id=?")
+                .bind(id).fetch_one(&pool).await.unwrap();
+            let mut connection = pool.acquire().await.unwrap();
+            let value =
+                read::<Value>(&mut connection, "resource_operation_plans", id)
+                    .await;
+            if matches!(id, "pending" | "corrupt") {
+                assert!(Path::new(&path).starts_with(previous.path()));
+                assert!(value.is_err());
+            } else {
+                assert!(Path::new(&path).starts_with(root.path()));
+                assert!(value.unwrap().is_some());
+            }
+        }
+
+        let next = tempfile::tempdir().unwrap();
+        let relative =
+            Path::new("profiles/first/.axolotl/operations/managed.json");
+        let next_path = next.path().join(relative);
+        let hash: String = sqlx::query_scalar(
+            "SELECT sha256 FROM main.operation_publications WHERE id='managed'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        crate::state::recovery::record::copy_exact(
+            &root.path().join(relative),
+            &next_path,
+            &hash,
+            "resource_operation_plans",
+            "managed",
+            Some("first"),
+            1,
+        )
+        .await
+        .unwrap();
+        move_authority(&pool, root.path(), root.path(), next.path())
+            .await
+            .unwrap();
+        let path: String = sqlx::query_scalar("SELECT object_path FROM main.operation_publications WHERE id='managed'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(Path::new(&path), next_path);
     }
 
     #[tokio::test]
@@ -1724,6 +1962,159 @@ mod tests {
         install(&mut *pool.acquire().await.unwrap()).await.unwrap();
         (root, pool)
     }
+
+    async fn backup_record(
+        pool: &sqlx::SqlitePool,
+        key: &str,
+        path: &Path,
+    ) -> String {
+        let hash = crate::state::recovery::record::write(
+            path,
+            "$legacy",
+            key,
+            None,
+            1,
+            json!({"key":key,"future":{"retained":true}}),
+        )
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO main.operation_publications(kind,id,revision,object_path,sha256) VALUES('$legacy',?,1,?,?)")
+            .bind(key).bind(path.to_string_lossy().as_ref()).bind(&hash)
+            .execute(pool).await.unwrap();
+        hash
+    }
+
+    fn backed_up_record(staging: &Path, path: &Path) -> PathBuf {
+        staging
+            .join("operation-records")
+            .join(crate::state::recovery::record::digest(
+                path.to_string_lossy().as_bytes(),
+            ))
+            .join(path.file_name().unwrap())
+    }
+
+    #[tokio::test]
+    async fn backup_scans_each_parent_once_and_preserves_exact_generations() {
+        let (root, pool) = fixture().await;
+        let parents =
+            [root.path().join("operations"), root.path().join("other")];
+        for parent in &parents {
+            tokio::fs::create_dir(parent).await.unwrap();
+        }
+        let mut records = Vec::new();
+        for index in 0..26 {
+            let key = format!("record-{index:02}");
+            let path =
+                parents[usize::from(index >= 24)].join(format!("{key}.json"));
+            let hash = backup_record(&pool, &key, &path).await;
+            records.push((key, path, hash));
+        }
+        // An unknown attachment and an overlapping prefix must survive without
+        // making the backup interpret a damaged or future record format.
+        let extension = parents[0].join("record-00-extension.bin");
+        tokio::fs::write(&extension, b"opaque extension")
+            .await
+            .unwrap();
+        tokio::fs::write(parents[0].join("record-00.writer.lock"), b"lock")
+            .await
+            .unwrap();
+        tokio::fs::create_dir(parents[0].join("record-00-directory"))
+            .await
+            .unwrap();
+        tokio::fs::write(&records[0].1, b"damaged original")
+            .await
+            .unwrap();
+        tokio::fs::remove_file(&records[1].1).await.unwrap();
+        sqlx::query("INSERT INTO main.operation_publications(kind,id,revision,object_path,sha256,deleted) VALUES('$legacy','deleted',2,?,'retained',1)")
+            .bind(root.path().join("missing/deleted.json").to_string_lossy().as_ref())
+            .execute(&pool).await.unwrap();
+        pool.close().await;
+
+        let staging = root.path().join("backup");
+        let mut scanned = Vec::new();
+        backup_with_directory_hook(
+            &root.path().join("data/system.db"),
+            &staging,
+            |parent| scanned.push(parent.to_owned()),
+        )
+        .await
+        .unwrap();
+        let mut expected = parents.to_vec();
+        expected.sort();
+        assert_eq!(scanned, expected);
+        for (key, path, hash) in &records {
+            let saved = backed_up_record(&staging, path);
+            let payload = crate::state::recovery::record::read(
+                &saved, hash, "$legacy", key, None, 1,
+            )
+            .await
+            .unwrap();
+            assert_eq!(payload, json!({"key":key,"future":{"retained":true}}));
+        }
+        let saved = backed_up_record(&staging, &records[0].1);
+        assert_eq!(tokio::fs::read(&saved).await.unwrap(), b"damaged original");
+        let folder = saved.parent().unwrap();
+        assert_eq!(
+            tokio::fs::read(folder.join("record-00-extension.bin"))
+                .await
+                .unwrap(),
+            b"opaque extension"
+        );
+        assert!(!folder.join("record-00.writer.lock").exists());
+        assert!(!folder.join("record-00-directory").exists());
+        assert!(!backed_up_record(&staging, &records[1].1).exists());
+        let inventory: Value = serde_json::from_slice(
+            &tokio::fs::read(staging.join("operation-records/references.json"))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(inventory.as_array().unwrap().len(), 27);
+        let deleted = inventory
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row[1] == "deleted")
+            .unwrap();
+        assert_eq!(deleted[6], true);
+        for (key, path, hash) in &records {
+            let row = inventory
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row[1] == *key)
+                .unwrap();
+            assert_eq!(row[4], path.to_string_lossy().as_ref());
+            assert_eq!(row[5], *hash);
+        }
+    }
+
+    #[tokio::test]
+    async fn backup_rejects_missing_selected_generation_without_publishing_inventory()
+     {
+        let (root, pool) = fixture().await;
+        let parent = root.path().join("operations");
+        tokio::fs::create_dir(&parent).await.unwrap();
+        let path = parent.join("selected.json");
+        backup_record(&pool, "selected", &path).await;
+        tokio::fs::remove_file(&path).await.unwrap();
+        tokio::fs::remove_file(parent.join("selected.json.previous"))
+            .await
+            .unwrap();
+        pool.close().await;
+        let staging = root.path().join("backup");
+        let error = backup(&root.path().join("data/system.db"), &staging)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Selected operation envelope disappeared")
+        );
+        assert!(!staging.join("operation-records/references.json").exists());
+        assert!(parent.join("selected-0.part").is_file());
+    }
+
     #[tokio::test]
     async fn immutable_payload_is_invisible_until_its_core_decision_commits() {
         let (_root, pool) = fixture().await;
