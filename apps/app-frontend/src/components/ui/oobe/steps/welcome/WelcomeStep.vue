@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { RightArrowIcon } from '@modrinth/assets'
-import axolotlVisual from '@/assets/branding/starryisle.png'
 import { Button, defineMessages, type MessageDescriptor, useVIntl } from '@modrinth/ui'
 import { onMounted, ref } from 'vue'
+
+import axolotlVisual from '@/assets/branding/starryisle.png'
 
 import { useOobeStep } from '../../context'
 
