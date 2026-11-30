@@ -236,15 +236,6 @@
       ]
     },
     {
-      "file": "apps/app/src/api/storage.rs",
-      "form": "tauri::async_runtime::spawn",
-      "count": 1,
-      "reason": "Expire a storage cancellation that arrives before scan registration so the cancel command returns immediately and abandoned request IDs do not accumulate.",
-      "sites": [
-        "storage_scan_cancel: tauri::async_runtime::spawn(async move {"
-      ]
-    },
-    {
       "file": "apps/app/src/api/shortcuts/mod.rs",
       "form": "spawn_blocking",
       "count": 1,
@@ -260,6 +251,15 @@
       "reason": "phase-0 baseline: blocking work on the shared blocking pool, which L0 must stop using (T3.6)",
       "sites": [
         "create_shortcut: tokio::task::spawn_blocking(move || {"
+      ]
+    },
+    {
+      "file": "apps/app/src/api/storage.rs",
+      "form": "tauri::async_runtime::spawn",
+      "count": 1,
+      "reason": "Expire a storage cancellation that arrives before scan registration so the cancel command returns immediately and abandoned request IDs do not accumulate.",
+      "sites": [
+        "storage_scan_cancel: tauri::async_runtime::spawn(async move {"
       ]
     },
     {
@@ -480,20 +480,20 @@
     },
     {
       "file": "apps/app/src/exit_barrier.rs",
-      "form": "std::thread::spawn",
-      "count": 1,
-      "reason": "Exit hard-cap timer runs once per process on an OS thread so a stalled Tauri runtime cannot stop it. It observes the re-armable deadline and exits without waiting on shutdown tasks or loss reporting.",
-      "sites": [
-        "watch_hard_cap: std::thread::spawn(move || {"
-      ]
-    },
-    {
-      "file": "apps/app/src/exit_barrier.rs",
       "form": "std::thread::sleep",
       "count": 1,
       "reason": "The shutdown watchdog waits on its dedicated OS thread for at most 250 ms before rechecking the deadline. No scheduler work or business lock is held.",
       "sites": [
         "watch_hard_cap: std::thread::sleep(wait);"
+      ]
+    },
+    {
+      "file": "apps/app/src/exit_barrier.rs",
+      "form": "std::thread::spawn",
+      "count": 1,
+      "reason": "Exit hard-cap timer runs once per process on an OS thread so a stalled Tauri runtime cannot stop it. It observes the re-armable deadline and exits without waiting on shutdown tasks or loss reporting.",
+      "sites": [
+        "watch_hard_cap: std::thread::spawn(move || {"
       ]
     },
     {
@@ -545,10 +545,11 @@
     {
       "file": "apps/app/src/main.rs",
       "form": "tauri::async_runtime::spawn",
-      "count": 7,
+      "count": 8,
       "reason": "phase-0 baseline: existing Tauri runtime spawn; moves to scheduler dispatch with the governed items (spec §5.6) or stays operation-scoped",
       "sites": [
         "initialize_state: tauri::async_runtime::spawn(async move {",
+        "initialize_state: tauri::async_runtime::spawn(async {",
         "main: tauri::async_runtime::spawn(api::utils::handle_command(",
         "main: tauri::async_runtime::spawn(api::utils::handle_command(",
         "main: tauri::async_runtime::spawn(async move {",
