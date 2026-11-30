@@ -446,7 +446,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Draggable from 'vuedraggable'
 
-import axolotlLogo from '@/assets/axolotl.png'
+import axolotlLogo from '@/assets/branding/starryisle.png'
 import steveSkinTexture from '@/assets/skins/steve.png?inline'
 import MinecraftLoginModal from '@/components/ui/MinecraftLoginModal.vue'
 import { useScopedEventListeners } from '@/composables/use-scoped-event-listeners'
