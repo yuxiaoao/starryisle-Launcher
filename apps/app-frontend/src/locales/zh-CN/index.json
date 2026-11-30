@@ -12620,6 +12620,192 @@
   "app.lab.skin-editor.unsaved.title": {
     "message": "皮肤尚未保存"
   },
+  "app.lab.stronghold.add": {
+    "message": "添加测量"
+  },
+  "app.lab.stronghold.advanced": {
+    "message": "测量设置"
+  },
+  "app.lab.stronghold.calculating": {
+    "message": "正在计算候选……"
+  },
+  "app.lab.stronghold.candidates": {
+    "message": "候选结果"
+  },
+  "app.lab.stronghold.chunk": {
+    "message": "区块"
+  },
+  "app.lab.stronghold.clear": {
+    "message": "全部清除"
+  },
+  "app.lab.stronghold.closest": {
+    "message": "考虑最近的要塞"
+  },
+  "app.lab.stronghold.compute-error": {
+    "message": "计算失败。请修改一条测量后重试。"
+  },
+  "app.lab.stronghold.copied": {
+    "message": "已复制"
+  },
+  "app.lab.stronghold.copy": {
+    "message": "复制 X/Z"
+  },
+  "app.lab.stronghold.copy-error": {
+    "message": "复制失败，请手动选中坐标后复制。"
+  },
+  "app.lab.stronghold.copy-teleport": {
+    "message": "复制传送命令"
+  },
+  "app.lab.stronghold.description": {
+    "message": "通过末影之眼测量来定位 Java 版要塞。"
+  },
+  "app.lab.stronghold.distance": {
+    "message": "距你上次测量 {distance, number} 个方块"
+  },
+  "app.lab.stronghold.error.dimension": {
+    "message": "请在主世界中进行此次测量。"
+  },
+  "app.lab.stronghold.error.duplicate": {
+    "message": "这条测量已经添加过了。"
+  },
+  "app.lab.stronghold.error.format": {
+    "message": "粘贴完整的 F3+C 命令，或手动输入 X、Z 与偏航角。"
+  },
+  "app.lab.stronghold.error.limit": {
+    "message": "最多可添加 100 条测量，请先移除一些再继续。"
+  },
+  "app.lab.stronghold.error.range": {
+    "message": "请输入有限数值。X 与 Z 必须位于世界边界之内。"
+  },
+  "app.lab.stronghold.error.sigma": {
+    "message": "请输入大于 0 且不超过 90° 的半角，以及 1000 到 26000 方块之间的半径。"
+  },
+  "app.lab.stronghold.input": {
+    "message": "添加一条测量"
+  },
+  "app.lab.stronghold.location-help": {
+    "message": "此处指向要塞起始楼梯所在的区块。抵达后再投一次眼以确认位置。"
+  },
+  "app.lab.stronghold.manual": {
+    "message": "手动输入"
+  },
+  "app.lab.stronghold.nether": {
+    "message": "下界通行参考"
+  },
+  "app.lab.stronghold.no-measurements": {
+    "message": "还没有测量记录"
+  },
+  "app.lab.stronghold.no-result": {
+    "message": "该范围内没有符合条件的区块"
+  },
+  "app.lab.stronghold.no-result-help": {
+    "message": "请检查测量方向、扩大扇区，或增大搜索半径。"
+  },
+  "app.lab.stronghold.observations": {
+    "message": "测量记录（{count}）"
+  },
+  "app.lab.stronghold.one-eye": {
+    "message": "目前只有一次测量。换一个位置再投一次眼，以缩小搜索范围。"
+  },
+  "app.lab.stronghold.overworld": {
+    "message": "主世界"
+  },
+  "app.lab.stronghold.paste": {
+    "message": "粘贴 F3+C"
+  },
+  "app.lab.stronghold.paste-help": {
+    "message": "在主世界中，对准投出的末影之眼并按 F3+C。把复制的命令粘贴到这里，每行一条。"
+  },
+  "app.lab.stronghold.placeholder": {
+    "message": "粘贴完整的 /execute 命令"
+  },
+  "app.lab.stronghold.plot.accessible": {
+    "message": "主世界 X/Z 地图，含 {count} 条观测射线与 {candidates} 个预测候选区块"
+  },
+  "app.lab.stronghold.plot.best": {
+    "message": "最优候选"
+  },
+  "app.lab.stronghold.plot.chunk": {
+    "message": "区块 {x}, {z} · 支持度 {probability}"
+  },
+  "app.lab.stronghold.plot.fit": {
+    "message": "适配观测点与候选区块"
+  },
+  "app.lab.stronghold.plot.generation": {
+    "message": "生成范围 · 尚未确认的要塞"
+  },
+  "app.lab.stronghold.plot.generation-chunk": {
+    "message": "区块 {x}, {z} · 可生成要塞，但不在当前候选范围内"
+  },
+  "app.lab.stronghold.plot.generation-fit": {
+    "message": "显示生成范围"
+  },
+  "app.lab.stronghold.plot.heat": {
+    "message": "支持度 · 越亮表示支持度越高"
+  },
+  "app.lab.stronghold.plot.help": {
+    "message": "拖动平移，滚轮缩放。点击区块可选中。方向键移动，+/− 缩放，Home 键适配视图。"
+  },
+  "app.lab.stronghold.plot.hover": {
+    "message": "指向可查看详情，点击区块可取得其坐标。"
+  },
+  "app.lab.stronghold.plot.outside": {
+    "message": "区块 {x}, {z} · 不在当前候选范围内"
+  },
+  "app.lab.stronghold.plot.title": {
+    "message": "观测地图"
+  },
+  "app.lab.stronghold.plot.zoom-in": {
+    "message": "放大"
+  },
+  "app.lab.stronghold.plot.zoom-out": {
+    "message": "缩小"
+  },
+  "app.lab.stronghold.post119": {
+    "message": "Java 版 1.19 及更高版本"
+  },
+  "app.lab.stronghold.pre119": {
+    "message": "Java 版 1.9–1.18.2"
+  },
+  "app.lab.stronghold.precision": {
+    "message": "扇区半角（°）"
+  },
+  "app.lab.stronghold.precision-help": {
+    "message": "仅在测量经过仔细校准时才使用更小的值。"
+  },
+  "app.lab.stronghold.probability": {
+    "message": "支持度"
+  },
+  "app.lab.stronghold.remove": {
+    "message": "移除测量 {index}"
+  },
+  "app.lab.stronghold.results": {
+    "message": "候选区块"
+  },
+  "app.lab.stronghold.search-radius": {
+    "message": "以世界原点为基准的搜索半径（方块）"
+  },
+  "app.lab.stronghold.selected": {
+    "message": "已选中的区块"
+  },
+  "app.lab.stronghold.supporters": {
+    "message": "支持该结果的测量"
+  },
+  "app.lab.stronghold.title": {
+    "message": "要塞定位器"
+  },
+  "app.lab.stronghold.version": {
+    "message": "Minecraft 版本"
+  },
+  "app.lab.stronghold.waiting": {
+    "message": "先用末影之眼开始"
+  },
+  "app.lab.stronghold.waiting-help": {
+    "message": "添加测量后，即可在地图上看到受支持的区块。"
+  },
+  "app.lab.stronghold.yaw": {
+    "message": "偏航角（°）"
+  },
   "app.lab.title": {
     "message": "实验室"
   },
@@ -14341,6 +14527,18 @@
   },
   "app.resources.error.unsupported": {
     "message": "此内容来源不支持所请求的操作或筛选条件。"
+  },
+  "app.resources.feedback.instanceInstallJob.detail": {
+    "message": "请打开下载中心查看该实例的安装任务，然后再试。任务 ID：{jobId}。"
+  },
+  "app.resources.feedback.instanceInstallJob.summary": {
+    "message": "该实例正在被一个安装任务占用。"
+  },
+  "app.resources.feedback.instanceRecoveryUnavailable.detail": {
+    "message": "启动器无法读取安装恢复记录。请确认实例存储可用后重试。"
+  },
+  "app.resources.feedback.instanceRecoveryUnavailable.summary": {
+    "message": "安装恢复记录不可用。"
   },
   "app.resources.history.cancel": {
     "message": "关闭"
