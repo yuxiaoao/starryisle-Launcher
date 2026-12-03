@@ -21,10 +21,12 @@ jobs:
     runs-on: windows-2025
     env:
       SQLX_OFFLINE: 'true'
-      # Fat LTO ran the linker out of memory once the Hongshi module landed: the
-      # 1.11.3 tree peaks over the runner's 16 GB. Thin LTO keeps nearly all of the
-      # optimisation for a fraction of the peak.
-      CARGO_PROFILE_RELEASE_LTO: 'thin'
+      CARGO_PROFILE_RELEASE_LTO: 'true'
+      # The 1.11.3 tree runs LLVM out of memory with the runner's default job count
+      # (fat LTO keeps the whole crate in one module, and several rustc processes
+      # peak at once). Two jobs still rebuild in about the same time because the
+      # final LTO step dominates, and it keeps the peak under the runner's RAM.
+      CARGO_BUILD_JOBS: '2'
       CARGO_TERM_COLOR: always
 
     steps:
