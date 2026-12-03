@@ -43,6 +43,116 @@ fn invalid(message: &str) -> crate::Error {
     crate::ErrorKind::InputError(message.into()).into()
 }
 
+const SETTINGS_PATH: &str = "settings:";
+const PROFILES_PATH: &str = "profiles:";
+
+fn portable_path(prefix: &str, root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let parts = relative
+        .components()
+        .map(|part| match part {
+            std::path::Component::Normal(part) => part
+                .to_str()
+                .filter(|part| !part.contains(['/', '\\', ':'])),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let relative = parts.join("/");
+    crate::util::io::safe_relative_join(root, &relative).ok()?;
+    Some(format!("{prefix}{relative}"))
+}
+
+fn resolve_path(
+    path: &str,
+    settings: &Path,
+    content: &Path,
+) -> crate::Result<PathBuf> {
+    if let Some(relative) = path.strip_prefix(SETTINGS_PATH) {
+        return Ok(crate::util::io::safe_relative_join(settings, relative)?);
+    }
+    if let Some(relative) = path.strip_prefix(PROFILES_PATH) {
+        return Ok(crate::util::io::safe_relative_join(
+            &content.join(crate::state::INSTANCES_FOLDER_NAME),
+            relative,
+        )?);
+    }
+    if Path::new(path).is_absolute() {
+        return Ok(PathBuf::from(path));
+    }
+    Err(invalid("Unrecognized operation publication path"))
+}
+
+async fn check_portable_path(path: &Path, stored: &str) -> crate::Result<()> {
+    let Some(relative) = stored
+        .strip_prefix(SETTINGS_PATH)
+        .or_else(|| stored.strip_prefix(PROFILES_PATH))
+    else {
+        return Ok(());
+    };
+    let mut root = path;
+    for _ in Path::new(relative).components() {
+        root = root
+            .parent()
+            .ok_or_else(|| invalid("Operation root is missing"))?;
+    }
+    let canonical_root = tokio::fs::canonicalize(root).await?;
+    let expected =
+        crate::util::io::safe_relative_join(&canonical_root, relative)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("Operation envelope parent unavailable"))?;
+    if Some(tokio::fs::canonicalize(parent).await?.as_path())
+        != expected.parent()
+    {
+        return Err(invalid("Operation envelope escaped its storage root"));
+    }
+    Ok(())
+}
+
+async fn current_path(
+    connection: &mut SqliteConnection,
+    path: &str,
+) -> crate::Result<PathBuf> {
+    if Path::new(path).is_absolute() {
+        return Ok(PathBuf::from(path));
+    }
+    let settings = root(connection).await?;
+    let content = if path.starts_with(PROFILES_PATH) {
+        super::sync_documents::configured_root(&settings).await?
+    } else {
+        settings.clone()
+    };
+    let resolved = resolve_path(path, &settings, &content)?;
+    check_portable_path(&resolved, path).await?;
+    Ok(resolved)
+}
+
+async fn resolve_selection(
+    connection: &mut SqliteConnection,
+    records: &mut [SelectedRecord],
+) -> crate::Result<()> {
+    if records
+        .iter()
+        .all(|record| Path::new(&record.object_path).is_absolute())
+    {
+        return Ok(());
+    }
+    let settings = root(connection).await?;
+    let content = if records
+        .iter()
+        .any(|record| record.object_path.starts_with(PROFILES_PATH))
+    {
+        super::sync_documents::configured_root(&settings).await?
+    } else {
+        settings.clone()
+    };
+    for record in records {
+        record.resolved_path =
+            resolve_path(&record.object_path, &settings, &content).ok();
+    }
+    Ok(())
+}
+
 /// A committed publication decision detached from its SQL connection. Payloads
 /// have unique immutable paths, so a later replacement or tombstone cannot
 /// change what this selection reads. Online publication retains old objects.
@@ -53,6 +163,8 @@ pub(crate) struct SelectedRecord {
     instance_id: Option<String>,
     revision: i64,
     object_path: String,
+    #[sqlx(skip)]
+    resolved_path: Option<PathBuf>,
     sha256: String,
     opaque: bool,
 }
@@ -69,6 +181,44 @@ impl SelectedRecord {
             == Some(self))
     }
 
+    pub(crate) async fn decode_for_listing<T: DeserializeOwned>(
+        &self,
+    ) -> Option<T> {
+        use std::collections::HashMap;
+        use std::sync::{LazyLock, Mutex};
+        use std::time::{Duration, Instant};
+        static FAILURES: LazyLock<Mutex<HashMap<(PathBuf, String), Instant>>> =
+            LazyLock::new(Mutex::default);
+        let key = (
+            self.resolved_path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(&self.object_path)),
+            self.sha256.clone(),
+        );
+        let retry_after = Duration::from_secs(30);
+        if FAILURES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(&key)
+            .is_some_and(|failed| failed.elapsed() < retry_after)
+        {
+            return None;
+        }
+        match self.decode().await {
+            Ok(value) => Some(value),
+            Err(error) => {
+                let mut failed =
+                    FAILURES.lock().unwrap_or_else(|error| error.into_inner());
+                failed.retain(|_, at| at.elapsed() < retry_after);
+                if failed.len() < 4096 {
+                    failed.insert(key, Instant::now());
+                }
+                tracing::debug!(kind=%self.kind,key=%self.key,%error,"Recovery record unavailable; original retained");
+                None
+            }
+        }
+    }
+
     pub(crate) async fn decode<T: DeserializeOwned>(&self) -> crate::Result<T> {
         if self.opaque {
             return Err(invalid(
@@ -77,8 +227,16 @@ impl SelectedRecord {
         }
         #[cfg(test)]
         snapshot_pause::before_payload().await;
+        let path = self
+            .resolved_path
+            .as_deref()
+            .unwrap_or_else(|| Path::new(&self.object_path));
+        if !path.is_absolute() {
+            return Err(invalid("Unrecognized operation publication path"));
+        }
+        check_portable_path(path, &self.object_path).await?;
         let value = crate::state::recovery::record::read(
-            Path::new(&self.object_path),
+            path,
             &self.sha256,
             &self.kind,
             &self.key,
@@ -87,12 +245,13 @@ impl SelectedRecord {
         )
         .await?;
         validate_value(&self.kind, &value)?;
+        ensure_portable_history(&self.object_path, &self.kind, &value)?;
         Ok(serde_json::from_value(value)?)
     }
 }
 
-/// Captures one SQL statement's decisions, including opacity, without doing any
-/// filesystem work. The caller releases its connection before decoding them.
+/// Captures committed decisions and resolves their storage roots. Callers
+/// can release the connection before opening immutable payloads.
 pub(crate) async fn select_records(
     connection: &mut SqliteConnection,
     kind: &str,
@@ -106,9 +265,11 @@ pub(crate) async fn select_records(
             "Legacy envelopes require source-aware interpretation",
         ));
     }
-    Ok(sqlx::query_as("SELECT id AS key, kind, instance_id, revision, object_path, sha256, EXISTS(SELECT 1 FROM main.operation_opaque opaque WHERE opaque.kind=publication.kind) AS opaque FROM main.operation_publications publication WHERE kind=? AND deleted=0 AND (? IS NULL OR id=?) AND (? IS NULL OR instance_id=?) ORDER BY id")
+    let mut records = sqlx::query_as("SELECT id AS key, kind, instance_id, revision, object_path, sha256, EXISTS(SELECT 1 FROM main.operation_opaque opaque WHERE opaque.kind=publication.kind) AS opaque FROM main.operation_publications publication WHERE kind=? AND deleted=0 AND (? IS NULL OR id=?) AND (? IS NULL OR instance_id=?) ORDER BY id")
         .bind(kind).bind(key).bind(key).bind(owner).bind(owner)
-        .fetch_all(connection).await?)
+        .fetch_all(&mut *connection).await?;
+    resolve_selection(connection, &mut records).await?;
+    Ok(records)
 }
 
 /// `None` selects the legacy SQL reader; an empty snapshot means the current
@@ -139,9 +300,11 @@ pub(crate) async fn snapshot_resource_pairs(
     if !active(&mut connection).await? {
         return Ok(None);
     }
-    Ok(Some(sqlx::query_as("SELECT id AS key, kind, instance_id, revision, object_path, sha256, EXISTS(SELECT 1 FROM main.operation_opaque opaque WHERE opaque.kind=publication.kind) AS opaque FROM main.operation_publications publication WHERE deleted=0 AND kind IN ('resource_operation_plans','resource_execution_journals') AND (? IS NULL OR id=?) AND (? IS NULL OR (kind='resource_execution_journals' AND instance_id=?) OR (kind='resource_operation_plans' AND id IN (SELECT id FROM main.operation_publications WHERE kind='resource_execution_journals' AND instance_id=? AND deleted=0))) ORDER BY kind,id")
+    let mut records = sqlx::query_as("SELECT id AS key, kind, instance_id, revision, object_path, sha256, EXISTS(SELECT 1 FROM main.operation_opaque opaque WHERE opaque.kind=publication.kind) AS opaque FROM main.operation_publications publication WHERE deleted=0 AND kind IN ('resource_operation_plans','resource_execution_journals') AND (? IS NULL OR id=?) AND (? IS NULL OR (kind='resource_execution_journals' AND instance_id=?) OR (kind='resource_operation_plans' AND id IN (SELECT id FROM main.operation_publications WHERE kind='resource_execution_journals' AND instance_id=? AND deleted=0))) ORDER BY kind,id")
         .bind(key).bind(key).bind(owner).bind(owner).bind(owner)
-        .fetch_all(&mut *connection).await?))
+        .fetch_all(&mut *connection).await?;
+    resolve_selection(&mut connection, &mut records).await?;
+    Ok(Some(records))
 }
 
 impl SelectedRecord {
@@ -178,7 +341,7 @@ pub(crate) async fn read_raw(
         return Ok(None);
     }
     let value = crate::state::recovery::record::read(
-        Path::new(&path),
+        &current_path(connection, &path).await?,
         &hash,
         kind,
         key,
@@ -186,6 +349,7 @@ pub(crate) async fn read_raw(
         revision,
     )
     .await?;
+    ensure_portable_history(&path, kind, &value)?;
     Ok(Some(value))
 }
 pub(crate) async fn read<T: DeserializeOwned>(
@@ -219,6 +383,9 @@ pub(crate) async fn all<T: DeserializeOwned>(
     connection: &mut SqliteConnection,
     kind: &str,
 ) -> crate::Result<Vec<(String, T)>> {
+    if kind != "$legacy" {
+        return all_for_owner(connection, kind, None).await;
+    }
     let keys:Vec<String>=sqlx::query_scalar("SELECT id FROM main.operation_publications WHERE kind=? AND deleted=0 ORDER BY id").bind(kind).fetch_all(&mut *connection).await?;
     let mut records = Vec::new();
     for key in keys {
@@ -226,12 +393,26 @@ pub(crate) async fn all<T: DeserializeOwned>(
             Ok(Some(record)) => records.push((key, record)),
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!(%kind,%key,%error,"Recovery record unavailable; original retained and other records continue")
+                tracing::debug!(%kind,%key,%error,"Recovery record unavailable; original retained and other records continue")
             }
         }
     }
     Ok(records)
 }
+pub(crate) async fn all_for_owner<T: DeserializeOwned>(
+    connection: &mut SqliteConnection,
+    kind: &str,
+    owner: Option<&str>,
+) -> crate::Result<Vec<(String, T)>> {
+    let mut records = Vec::new();
+    for selected in select_records(connection, kind, None, owner).await? {
+        if let Some(value) = selected.decode_for_listing().await {
+            records.push((selected.key, value));
+        }
+    }
+    Ok(records)
+}
+
 pub(crate) async fn write<T: Serialize>(
     connection: &mut SqliteConnection,
     kind: &str,
@@ -287,7 +468,7 @@ async fn write_inner<T: Serialize>(
     let mut value = serde_json::to_value(record)?;
     if let Some((owner, old_revision, path, hash, false)) = &previous {
         let mut old = crate::state::recovery::record::read(
-            Path::new(path),
+            &current_path(connection, path).await?,
             hash,
             kind,
             key,
@@ -328,7 +509,7 @@ async fn write_inner<T: Serialize>(
     if !import {
         if let Some((owner, old_revision, path, hash, false)) = &previous {
             let previous = crate::state::recovery::record::read(
-                Path::new(path),
+                &current_path(connection, path).await?,
                 hash,
                 kind,
                 key,
@@ -387,6 +568,7 @@ async fn write_inner<T: Serialize>(
     };
     let root = root(connection).await?;
     let mut boundary = root.clone();
+    let mut profile_storage = None;
     let mut directory = root
         .join(crate::state::layout::EXTERNAL_OPERATIONS)
         .join(crate::state::instances::manifest::id_key(
@@ -417,6 +599,7 @@ async fn write_inner<T: Serialize>(
                         .file_type()
                         .is_symlink()
                 {
+                    profile_storage = Some(base);
                     boundary = actual.clone();
                     directory = actual.join(".axolotl/operations");
                 }
@@ -431,6 +614,19 @@ async fn write_inner<T: Serialize>(
         ),
         uuid::Uuid::new_v4()
     ));
+    let publication = if portable_history(kind, &value) {
+        match profile_storage.as_deref() {
+            Some(profiles) => portable_path(PROFILES_PATH, profiles, &path),
+            None => portable_path(
+                SETTINGS_PATH,
+                &tokio::fs::canonicalize(&root).await?,
+                &path,
+            ),
+        }
+    } else {
+        None
+    }
+    .unwrap_or_else(|| path.to_string_lossy().into_owned());
     let hash = crate::state::recovery::record::write(
         &path,
         kind,
@@ -440,7 +636,7 @@ async fn write_inner<T: Serialize>(
         value,
     )
     .await?;
-    sqlx::query("INSERT INTO main.operation_publications(kind,id,instance_id,revision,object_path,sha256,deleted) VALUES(?,?,?,?,?,?,0) ON CONFLICT(kind,id) DO UPDATE SET instance_id=excluded.instance_id,revision=excluded.revision,object_path=excluded.object_path,sha256=excluded.sha256,deleted=0").bind(kind).bind(key).bind(owner).bind(revision).bind(path.to_string_lossy().into_owned()).bind(hash).execute(connection).await?;
+    sqlx::query("INSERT INTO main.operation_publications(kind,id,instance_id,revision,object_path,sha256,deleted) VALUES(?,?,?,?,?,?,0) ON CONFLICT(kind,id) DO UPDATE SET instance_id=excluded.instance_id,revision=excluded.revision,object_path=excluded.object_path,sha256=excluded.sha256,deleted=0").bind(kind).bind(key).bind(owner).bind(revision).bind(publication).bind(hash).execute(connection).await?;
     Ok(())
 }
 
@@ -494,11 +690,19 @@ where
         }
         Err(error) => return Err(error.into()),
     };
+    let content_root =
+        super::sync_documents::configured_root(&settings_root).await?;
+    let content_root = tokio::fs::canonicalize(&content_root)
+        .await
+        .unwrap_or(content_root);
+    let settings_root = tokio::fs::canonicalize(&settings_root).await?;
     let mut replacements = Vec::new();
-    for (kind, key, owner, revision, path, hash) in &records {
-        if !Path::new(path).starts_with(&removed_path) {
+    for (kind, key, owner, revision, stored_path, hash) in &records {
+        let path = resolve_path(stored_path, &settings_root, &content_root)?;
+        if !path.starts_with(&removed_path) {
             continue;
         }
+        check_portable_path(&path, stored_path).await?;
         let directory = settings_root
             .join(crate::state::layout::EXTERNAL_OPERATIONS)
             .join(crate::state::instances::manifest::id_key(instance_id))
@@ -519,12 +723,11 @@ where
             ));
         }
         let destination = directory.join(
-            Path::new(path)
-                .file_name()
+            path.file_name()
                 .ok_or_else(|| invalid("Operation filename is missing"))?,
         );
         crate::state::recovery::record::copy_exact(
-            Path::new(path),
+            &path,
             &destination,
             hash,
             kind,
@@ -533,6 +736,18 @@ where
             *revision,
         )
         .await?;
+        let destination = if stored_path.starts_with(PROFILES_PATH) {
+            portable_path(
+                SETTINGS_PATH,
+                &tokio::fs::canonicalize(&settings_root).await?,
+                &destination,
+            )
+            .ok_or_else(|| {
+                invalid("Preserved operation is outside the data root")
+            })?
+        } else {
+            destination.to_string_lossy().into_owned()
+        };
         replacements.push((kind, key, destination));
     }
     before_publish().await;
@@ -544,7 +759,7 @@ where
     }
     for (kind, key, destination) in replacements {
         sqlx::query("UPDATE main.operation_publications SET object_path=? WHERE kind=? AND id=?")
-            .bind(destination.to_string_lossy().into_owned()).bind(kind).bind(key)
+            .bind(destination).bind(kind).bind(key)
             .execute(&mut *transaction).await?;
     }
     transaction.commit().await?;
@@ -563,6 +778,14 @@ pub(crate) async fn ensure_instance_supported(
     pool: &sqlx::SqlitePool,
     instance_id: &str,
 ) -> crate::Result<()> {
+    ensure_removal_supported(pool, instance_id, false).await
+}
+
+pub(crate) async fn ensure_removal_supported(
+    pool: &sqlx::SqlitePool,
+    instance_id: &str,
+    missing_managed_profile: bool,
+) -> crate::Result<()> {
     let mut connection = pool.acquire().await?;
     if !active(&mut connection).await? {
         return Ok(());
@@ -570,9 +793,24 @@ pub(crate) async fn ensure_instance_supported(
     let keys:Vec<(String,String)>=sqlx::query_as("SELECT kind,id FROM main.operation_publications WHERE instance_id=? AND deleted=0").bind(instance_id).fetch_all(&mut *connection).await?;
     for (kind, key) in keys {
         ensure_known_kind(&kind)?;
-        let value: Value = read(&mut connection, &kind, &key)
-            .await?
-            .ok_or_else(|| invalid("Missing selected operation"))?;
+        let value = match read::<Value>(&mut connection, &kind, &key).await {
+            Ok(Some(value)) => value,
+            Ok(None) => return Err(invalid("Missing selected operation")),
+            Err(error)
+                if missing_managed_profile
+                    && matches!(
+                        kind.as_str(),
+                        "$legacy"
+                            | "install_jobs"
+                            | "resource_entry_graphs"
+                            | "resource_operation_plans"
+                    )
+                    && matches!(error.raw.as_ref(), crate::ErrorKind::StdIOError(error) if error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         for field in ["payload", "state"] {
             if let Some(text) = value.get(field).and_then(Value::as_str) {
                 let _: Value = super::compatibility::decode_payload(text)?;
@@ -581,6 +819,18 @@ pub(crate) async fn ensure_instance_supported(
     }
     Ok(())
 }
+pub(crate) async fn can_replay_owner(
+    pool: &sqlx::SqlitePool,
+    owner: &str,
+) -> crate::Result<bool> {
+    let mut connection = pool.acquire().await?;
+    if !active(&mut connection).await? {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS(SELECT 1 FROM main.operation_detached_owners WHERE instance_id=?) OR EXISTS(SELECT 1 FROM instances.instances WHERE id=?)")
+        .bind(owner).bind(owner).fetch_one(&mut *connection).await?)
+}
+
 pub(crate) async fn ensure_cleanup_supported(
     pool: &sqlx::SqlitePool,
 ) -> crate::Result<()> {
@@ -625,13 +875,15 @@ pub(crate) async fn ensure_cleanup_supported(
 pub(crate) async fn backup(
     snapshot: &Path,
     staging: &Path,
+    settings_root: &Path,
 ) -> crate::Result<()> {
-    backup_with_directory_hook(snapshot, staging, |_| {}).await
+    backup_with_directory_hook(snapshot, staging, settings_root, |_| {}).await
 }
 
 async fn backup_with_directory_hook<F>(
     snapshot: &Path,
     staging: &Path,
+    settings_root: &Path,
     mut before_directory_read: F,
 ) -> crate::Result<()>
 where
@@ -655,23 +907,29 @@ where
     drop(connection);
     pool.close().await;
     let destination = staging.join("operation-records");
+    let content_root =
+        super::sync_documents::configured_root(settings_root).await?;
     let mut directories =
-        std::collections::BTreeMap::<&Path, Vec<&Path>>::new();
-    for (_, _, _, _, path, _, deleted) in &records {
+        std::collections::BTreeMap::<PathBuf, Vec<(PathBuf, &str)>>::new();
+    for (_, _, _, _, stored, _, deleted) in &records {
         if *deleted {
             continue;
         }
-        let path = Path::new(path);
+        let path = resolve_path(stored, settings_root, &content_root)?;
+        check_portable_path(&path, stored).await?;
         let parent = path
             .parent()
             .ok_or_else(|| invalid("Operation envelope parent unavailable"))?;
-        directories.entry(parent).or_default().push(path);
+        directories
+            .entry(parent.to_owned())
+            .or_default()
+            .push((path, stored));
     }
     for (parent, paths) in directories {
         // Legacy imports can put thousands of generations in one directory.
         // Index its names once, then visit only each selected stem's range.
-        before_directory_read(parent);
-        let mut entries = tokio::fs::read_dir(parent).await?;
+        before_directory_read(&parent);
+        let mut entries = tokio::fs::read_dir(&parent).await?;
         let mut files = std::collections::BTreeMap::new();
         while let Some(entry) = entries.next_entry().await? {
             let name = entry.file_name();
@@ -679,15 +937,14 @@ where
                 files.insert(name, entry);
             }
         }
-        for path in paths {
+        for (path, stored) in paths {
             let stem =
                 path.file_stem().and_then(|stem| stem.to_str()).ok_or_else(
                     || invalid("Operation envelope filename invalid"),
                 )?;
-            let folder =
-                destination.join(crate::state::recovery::record::digest(
-                    path.to_string_lossy().as_bytes(),
-                ));
+            let folder = destination.join(
+                crate::state::recovery::record::digest(stored.as_bytes()),
+            );
             let mut envelope = None;
             let mut previous_envelope = false;
             let previous_name = format!(
@@ -1100,9 +1357,7 @@ pub(crate) async fn rebind_copied_history(
     let profiles = tokio::fs::canonicalize(&profiles_root).await.ok();
     for (kind, key, owner, revision, old, hash, profile) in records {
         let old_path = Path::new(&old);
-        if !old_path.is_absolute()
-            || !matches!(tokio::fs::symlink_metadata(old_path).await, Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-        {
+        if !old_path.is_absolute() {
             continue;
         }
         let external = Path::new(crate::state::layout::EXTERNAL_OPERATIONS)
@@ -1144,9 +1399,14 @@ pub(crate) async fn rebind_copied_history(
         let Some((candidate, canonical_candidate)) = candidate else {
             continue;
         };
-        // Canonical equality also excludes junctions or links below the
-        // current roots. The envelope reader checks every shard separately.
-        if !matches!(tokio::fs::canonicalize(&candidate).await, Ok(path) if path == canonical_candidate)
+        // Check the parent so a verified .previous can recover a missing
+        // primary, while junctions below the current roots stay excluded.
+        let Some((parent, expected)) =
+            candidate.parent().zip(canonical_candidate.parent())
+        else {
+            continue;
+        };
+        if !matches!(tokio::fs::canonicalize(parent).await, Ok(path) if path == expected)
         {
             continue;
         }
@@ -1164,16 +1424,31 @@ pub(crate) async fn rebind_copied_history(
             continue;
         };
         if validate_value(&kind, &value).is_err()
-            || has_file_obligation(&kind, &value)
-            || (kind == "resource_operation_plans"
-                && value["queued"].as_bool() != Some(false)
-                && value["completed"].as_bool() != Some(true))
-            || read(old_path).await.is_ok()
+            || !portable_history(&kind, &value)
+            || (old_path != canonical_candidate
+                && old_path != candidate
+                && !matches!(tokio::fs::symlink_metadata(old_path).await, Err(error) if error.kind() == std::io::ErrorKind::NotFound))
         {
             continue;
         }
+        let Some(relative) =
+            portable_path(SETTINGS_PATH, &settings, &canonical_candidate)
+                .filter(|_| {
+                    canonical_candidate.starts_with(
+                        settings
+                            .join(crate::state::layout::EXTERNAL_OPERATIONS),
+                    )
+                })
+                .or_else(|| {
+                    profiles.as_deref().and_then(|base| {
+                        portable_path(PROFILES_PATH, base, &canonical_candidate)
+                    })
+                })
+        else {
+            continue;
+        };
         sqlx::query("UPDATE main.operation_publications SET object_path=? WHERE kind=? AND id=? AND revision=? AND sha256=? AND object_path=? AND deleted=0")
-            .bind(candidate.to_string_lossy().as_ref()).bind(kind).bind(key).bind(revision).bind(hash).bind(old).execute(pool).await?;
+            .bind(relative).bind(kind).bind(key).bind(revision).bind(hash).bind(old).execute(pool).await?;
     }
     Ok(())
 }
@@ -1218,6 +1493,19 @@ pub(crate) async fn move_authority(
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
     let records:Vec<(String,String,Option<String>,i64,String,String)>=sqlx::query_as("SELECT kind,id,instance_id,revision,object_path,sha256 FROM main.operation_publications WHERE deleted=0").fetch_all(&mut *transaction).await?;
     for (kind, key, owner, revision, path, hash) in records {
+        if path.starts_with(PROFILES_PATH) {
+            let next = resolve_path(&path, settings_root, new_content)?;
+            crate::state::recovery::record::read(
+                &next,
+                &hash,
+                &kind,
+                &key,
+                owner.as_deref(),
+                revision,
+            )
+            .await?;
+            continue;
+        }
         if Path::new(&path).starts_with(
             settings_root.join(crate::state::layout::EXTERNAL_OPERATIONS),
         ) {
@@ -1305,6 +1593,13 @@ pub(crate) async fn restore_references(
             *revision,
         )
         .await?;
+        let portable =
+            path.starts_with(SETTINGS_PATH) || path.starts_with(PROFILES_PATH);
+        if portable && !portable_history(kind, &value) {
+            return Err(invalid(
+                "Portable operation publication has pending file work",
+            ));
+        }
         if has_file_obligation(kind, &value)
             && !Path::new(path).starts_with(
                 root.join(crate::state::layout::EXTERNAL_OPERATIONS),
@@ -1392,7 +1687,25 @@ pub(crate) async fn restore_references(
             revision,
         )
         .await?;
-        let updated=sqlx::query("UPDATE main.operation_publications SET object_path=? WHERE kind=? AND id=? AND revision=? AND sha256=?").bind(restored.to_string_lossy().into_owned()).bind(kind).bind(key).bind(revision).bind(hash).execute(&mut *connection).await?;
+        let publication = if path.starts_with(SETTINGS_PATH)
+            || path.starts_with(PROFILES_PATH)
+        {
+            let settings = tokio::fs::canonicalize(root).await?;
+            if boundary == root {
+                portable_path(SETTINGS_PATH, &settings, &restored)
+            } else {
+                let profiles =
+                    tokio::fs::canonicalize(content_root.join("profiles"))
+                        .await?;
+                portable_path(PROFILES_PATH, &profiles, &restored)
+            }
+            .ok_or_else(|| {
+                invalid("Restored operation is outside its storage root")
+            })?
+        } else {
+            restored.to_string_lossy().into_owned()
+        };
+        let updated=sqlx::query("UPDATE main.operation_publications SET object_path=? WHERE kind=? AND id=? AND revision=? AND sha256=?").bind(publication).bind(kind).bind(key).bind(revision).bind(hash).execute(&mut *connection).await?;
         if updated.rows_affected() != 1 {
             return Err(invalid(
                 "Restored operation reference changed during publication",
@@ -1713,7 +2026,11 @@ mod tests {
                 assert!(Path::new(&path).starts_with(previous.path()));
                 assert!(value.is_err());
             } else {
-                assert!(Path::new(&path).starts_with(root.path()));
+                assert!(path.starts_with(if id == "managed" {
+                    PROFILES_PATH
+                } else {
+                    SETTINGS_PATH
+                }));
                 assert!(value.unwrap().is_some());
             }
         }
@@ -1744,7 +2061,74 @@ mod tests {
             .unwrap();
         let path: String = sqlx::query_scalar("SELECT object_path FROM main.operation_publications WHERE id='managed'")
             .fetch_one(&pool).await.unwrap();
-        assert_eq!(Path::new(&path), next_path);
+        assert_eq!(
+            resolve_path(&path, root.path(), next.path()).unwrap(),
+            next_path
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_history_can_move_and_only_portable_history_can_be_dismissed()
+     {
+        let (root, pool, _) = removal_fixture().await;
+        let plan = json!({"instance_id":"first", "payload":"{}", "queued":false, "completed":true});
+        let mut connection = pool.acquire().await.unwrap();
+        write(
+            &mut connection,
+            "resource_operation_plans",
+            "history",
+            Some(&plan),
+        )
+        .await
+        .unwrap();
+        let path: String = sqlx::query_scalar(
+            "SELECT object_path FROM operation_publications WHERE id='history'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+        assert!(path.starts_with(PROFILES_PATH));
+        let original = resolve_path(&path, root.path(), root.path()).unwrap();
+        assert_eq!(
+            read::<Value>(
+                &mut connection,
+                "resource_operation_plans",
+                "history"
+            )
+            .await
+            .unwrap(),
+            Some(plan)
+        );
+        sqlx::query("INSERT INTO operation_publications(kind,id,instance_id,revision,object_path,sha256) VALUES('resource_execution_journals','pending','first',1,?,'missing')")
+            .bind(root.path().join("missing.json").to_string_lossy().as_ref()).execute(&mut *connection).await.unwrap();
+        drop(connection);
+        tokio::fs::remove_file(&original).await.unwrap();
+        assert!(
+            review_unavailable_history(&pool, &[])
+                .await
+                .unwrap()
+                .dismissible
+                .is_empty()
+        );
+        let previous =
+            PathBuf::from(format!("{}.previous", original.display()));
+        tokio::fs::remove_file(previous).await.unwrap();
+        let report = review_unavailable_history(&pool, &[]).await.unwrap();
+        assert_eq!(report.unavailable, 2);
+        assert_eq!(report.dismissible.len(), 1);
+        let report = review_unavailable_history(&pool, &report.dismissible)
+            .await
+            .unwrap();
+        assert_eq!(report.dismissed, 1);
+        assert_eq!(report.unavailable, 1);
+        let kept: bool = sqlx::query_scalar(
+            "SELECT NOT deleted FROM operation_publications WHERE id='pending'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(kept);
+        pool.close().await;
     }
 
     #[tokio::test]
@@ -2035,6 +2419,7 @@ mod tests {
         backup_with_directory_hook(
             &root.path().join("data/system.db"),
             &staging,
+            root.path(),
             |parent| scanned.push(parent.to_owned()),
         )
         .await
@@ -2103,9 +2488,10 @@ mod tests {
             .unwrap();
         pool.close().await;
         let staging = root.path().join("backup");
-        let error = backup(&root.path().join("data/system.db"), &staging)
-            .await
-            .unwrap_err();
+        let error =
+            backup(&root.path().join("data/system.db"), &staging, root.path())
+                .await
+                .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2261,6 +2647,112 @@ mod tests {
         );
         assert!(!external.path().join(".axolotl").exists());
     }
+}
+
+fn ensure_portable_history(
+    path: &str,
+    kind: &str,
+    value: &Value,
+) -> crate::Result<()> {
+    if (path.starts_with(SETTINGS_PATH) || path.starts_with(PROFILES_PATH))
+        && !portable_history(kind, value)
+    {
+        return Err(invalid(
+            "Portable operation publication has pending file work",
+        ));
+    }
+    Ok(())
+}
+
+fn portable_history(kind: &str, value: &Value) -> bool {
+    match kind {
+        "resource_entry_graphs" => true,
+        "install_jobs" => {
+            !has_file_obligation(kind, value)
+                && (value["status"] == "succeeded"
+                    || value["dismissed"].as_bool() == Some(true))
+        }
+        "resource_operation_plans" => {
+            value["queued"].as_bool() == Some(false)
+                || value["completed"].as_bool() == Some(true)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Serialize)]
+pub struct RecoveryHistoryReport {
+    pub unavailable: usize,
+    pub dismissible: Vec<String>,
+    pub dismissed: usize,
+}
+
+pub(crate) async fn review_unavailable_history(
+    pool: &sqlx::SqlitePool,
+    approved: &[String],
+) -> crate::Result<RecoveryHistoryReport> {
+    let mut report = RecoveryHistoryReport {
+        unavailable: 0,
+        dismissible: Vec::new(),
+        dismissed: 0,
+    };
+    let mut connection = pool.acquire().await?;
+    if !active(&mut connection).await? {
+        return Ok(report);
+    }
+    let mut records = sqlx::query_as::<_, SelectedRecord>(
+        "SELECT id AS key,kind,instance_id,revision,object_path,sha256,
+         EXISTS(SELECT 1 FROM main.operation_opaque opaque WHERE opaque.kind=publication.kind) AS opaque
+         FROM main.operation_publications publication WHERE deleted=0 ORDER BY kind,id",
+    ).fetch_all(&mut *connection).await?;
+    resolve_selection(&mut connection, &mut records).await?;
+    drop(connection);
+    let approved = approved.iter().collect::<std::collections::HashSet<_>>();
+    for record in records {
+        let Err(error) = record.decode::<Value>().await else {
+            continue;
+        };
+        let missing = if matches!(error.raw.as_ref(), crate::ErrorKind::StdIOError(error) if error.kind() == std::io::ErrorKind::NotFound)
+            && let Some(path) = record.resolved_path.as_ref()
+        {
+            matches!(tokio::fs::symlink_metadata(path).await, Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        } else {
+            false
+        };
+        let portable = record.object_path.starts_with(SETTINGS_PATH)
+            || record.object_path.starts_with(PROFILES_PATH);
+        if portable
+            && missing
+            && !record.opaque
+            && matches!(
+                record.kind.as_str(),
+                "install_jobs"
+                    | "resource_operation_plans"
+                    | "resource_entry_graphs"
+            )
+        {
+            let identity = serde_json::to_vec(&(
+                &record.kind,
+                &record.key,
+                record.revision,
+                &record.object_path,
+                &record.sha256,
+            ))?;
+            let token = crate::state::recovery::record::digest(&identity);
+            if approved.contains(&token) {
+                let updated = sqlx::query("UPDATE main.operation_publications SET deleted=1, revision=revision+1
+                    WHERE kind=? AND id=? AND revision=? AND object_path=? AND sha256=? AND deleted=0
+                      AND NOT EXISTS(SELECT 1 FROM main.operation_opaque WHERE kind=?)")
+                    .bind(&record.kind).bind(&record.key).bind(record.revision).bind(&record.object_path)
+                    .bind(&record.sha256).bind(&record.kind).execute(pool).await?;
+                report.dismissed += updated.rows_affected() as usize;
+                continue;
+            }
+            report.dismissible.push(token);
+        }
+        report.unavailable += 1;
+    }
+    Ok(report)
 }
 
 fn has_file_obligation(kind: &str, value: &Value) -> bool {

@@ -556,7 +556,8 @@ where
         && (!matches!(
             row.launcher_feature_version.as_str(),
             "none" | "migrated_server_last_play_time" | "migrated_launch_hooks"
-        ) || !matches!(row.update_channel.as_str(), "release" | "beta"))
+        ) || !ReleaseChannel::PERSISTED_KEYS
+            .contains(&row.update_channel.as_str()))
     {
         return Err(crate::ErrorKind::InputError(format!(
             "Instance {} uses an unsupported persistent format",
@@ -627,7 +628,8 @@ where
         && (!matches!(
             row.launcher_feature_version.as_str(),
             "none" | "migrated_server_last_play_time" | "migrated_launch_hooks"
-        ) || !matches!(row.update_channel.as_str(), "release" | "beta"))
+        ) || !ReleaseChannel::PERSISTED_KEYS
+            .contains(&row.update_channel.as_str()))
     {
         return Err(crate::ErrorKind::InputError(format!(
             "Instance {} uses an unsupported persistent format",
@@ -1503,10 +1505,12 @@ pub(crate) async fn upsert_instance_launch_overrides(
 pub(crate) async fn delete_instance_by_id(
     instance_id: &str,
     pool: &SqlitePool,
+    missing_managed_profile: bool,
 ) -> crate::Result<()> {
-    crate::state::store::recovery_documents::ensure_instance_supported(
+    crate::state::store::recovery_documents::ensure_removal_supported(
         pool,
         instance_id,
+        missing_managed_profile,
     )
     .await?;
     let handle = crate::state::store::Handle::new(pool.clone());

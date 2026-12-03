@@ -1092,6 +1092,7 @@ fn main() {
                         "storage_cache_clear",
                         "storage_meta_analyze",
                         "storage_meta_clean",
+                        "storage_recovery_history",
                         "storage_open_paths",
                     ])
                     .default_permission(
@@ -1208,7 +1209,6 @@ fn main() {
                         "multiplayer_get_state",
                         "multiplayer_get_nodes",
                         "multiplayer_get_detected_ports",
-                        "multiplayer_download_hongshi",
                         "multiplayer_switch_provider",
                         "multiplayer_prepare_terracotta",
                         "multiplayer_host",

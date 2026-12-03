@@ -16,6 +16,7 @@ import { previewCacheUsage } from '@/helpers/storage/preview-cache-usage'
 import SettingsSection from './SettingsSection.vue'
 import CacheCleanupButton from './storage/CacheCleanupButton.vue'
 import MetaStorageCleanup from './storage/MetaStorageCleanup.vue'
+import RecoveryHistoryButton from './storage/RecoveryHistoryButton.vue'
 import type { StorageNode, StorageSize, StorageTree } from './storage/storageData'
 import { storageLabels, storageMessages } from './storage/storageMessages'
 import StorageTreeNode from './storage/StorageTreeNode.vue'
@@ -244,6 +245,7 @@ async function handleAction(node: StorageNode) {
                 </Button>
             </div>
             <ProgressBar
+                :waiting="!scanProgress?.completed"
                 :progress="scanProgress?.completed ?? 0"
                 :max="scanProgress?.total ?? 1"
                 full-width
@@ -304,6 +306,9 @@ async function handleAction(node: StorageNode) {
             }}</Button>
         </div>
 
+        <div class="flex justify-end">
+            <RecoveryHistoryButton />
+        </div>
         <template v-if="tree">
             <!-- 顶部面板：总览 + 更新按钮 + 饼图 -->
             <section
