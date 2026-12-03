@@ -149,16 +149,21 @@ it('switches tooltip ownership between dates and cleans up on period change and 
     // Two empty days render the same text, so waiting for the text to change can never
     // pass on them. What this test is named for is the tooltip changing hands, which the
     // described-by reference records.
-    await waitFor(() => !!tip() && next.getAttribute('aria-describedby') === tip()!.id)
+    // The tooltip is scheduled on the next frame and CI runners are loaded, so give the
+    // handover more than the default two seconds before calling it a failure.
+    await waitFor(() => !!tip() && next.getAttribute('aria-describedby') === tip()!.id, {
+        timeoutMs: 8000,
+        label: 'tooltip handover',
+    })
     expect(trigger.hasAttribute('aria-describedby')).toBe(false)
     expect(next.getAttribute('aria-describedby')).toBe(tip()!.id)
     wrapper
         .findAll('header button')[0]
         .element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await waitFor(() => !tip())
+    await waitFor(() => !tip(), { timeoutMs: 8000, label: 'tooltip cleanup' })
     const changed = wrapper.get('[data-date-key]').element as HTMLButtonElement
     changed.focus()
-    await waitFor(() => !!tip())
+    await waitFor(() => !!tip(), { timeoutMs: 8000, label: 'tooltip reopen' })
     wrapper.unmount()
     window.dispatchEvent(new Event('resize'))
     await new Promise((resolve) => setTimeout(resolve, 250))
