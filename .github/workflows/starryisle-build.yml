@@ -21,7 +21,10 @@ jobs:
     runs-on: windows-2025
     env:
       SQLX_OFFLINE: 'true'
-      CARGO_PROFILE_RELEASE_LTO: 'true'
+      # Fat LTO ran the linker out of memory once the Hongshi module landed: the
+      # 1.11.3 tree peaks over the runner's 16 GB. Thin LTO keeps nearly all of the
+      # optimisation for a fraction of the peak.
+      CARGO_PROFILE_RELEASE_LTO: 'thin'
       CARGO_TERM_COLOR: always
 
     steps:
