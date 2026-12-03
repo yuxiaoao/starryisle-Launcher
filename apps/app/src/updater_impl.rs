@@ -859,14 +859,18 @@ async fn download_update_artifact(
             tracing::debug!(url = %asset.url, "Downloading update over the default distribution route");
             let directory = tempfile::tempdir().map_err(Error::Io)?;
             let destination = directory.path().join("update");
-            let request = DownloadRequest::new(asset.url.as_str(), ResourceClass::Other)
+            let mut request = DownloadRequest::new(asset.url.as_str(), ResourceClass::Other)
                 .with_candidate_urls(github_release_artifact_url(&asset.url).map(|url| url.to_string()))
-                .with_integrity(Integrity {
+                .with_large_file_download_policy();
+            // A catalog-less update (StarryIsle's own releases) has no recorded hash;
+            // its bytes are authenticated by the manifest signature after download.
+            if !asset.sha256.is_empty() && asset.size > 0 {
+                request = request.with_integrity(Integrity {
                     size: Some(asset.size),
                     sha256: Some(asset.sha256.clone()),
                     ..Integrity::default()
-                })
-                .with_large_file_download_policy();
+                });
+            }
             download_to_path(request, &destination, &state.download_semaphore, Some(progress)).await?;
             Ok(tokio::fs::read(&destination).await.map_err(Error::Io)?)
         },
@@ -875,7 +879,7 @@ async fn download_update_artifact(
     .map_err(|_| Error::Network("Update download timed out".into()))??;
     // Catalog size is an exact update artifact constraint, even when a hash
     // matches (the shared downloader permits stale sizes for other resources).
-    if bytes.len() as u64 != asset.size {
+    if asset.size != 0 && bytes.len() as u64 != asset.size {
         return Err(Error::Network(format!(
             "Downloaded update size mismatch: expected {}, got {}",
             asset.size,
@@ -963,7 +967,18 @@ pub async fn enqueue_update_for_installation<R: Runtime>(
     let asset = if let Some(asset) = &checked.portable {
         asset.clone()
     } else {
-        fetch_update_artifact(&update.version, &update.download_url).await?
+        // StarryIsle publishes on GitHub releases, while UPDATE_SERVER_API points at
+        // the upstream Axolotl catalog, which holds no 1.0.x entries and rejected
+        // every update with "no entry for version". The manifest already names the
+        // artifact and carries the minisign signature that authenticates it, so fetch
+        // it directly and let that signature be the integrity check; an empty sha256
+        // and a zero size tell the downloader to skip the catalog constraints.
+        UpdateArtifact {
+            url: update.download_url.clone(),
+            sha256: String::new(),
+            size: 0,
+            signature: None,
+        }
     };
     let signature = if checked.portable.is_some() {
         artifact_signature(&asset).await?
