@@ -27,6 +27,10 @@ jobs:
       # peak at once). Two jobs still rebuild in about the same time because the
       # final LTO step dominates, and it keeps the peak under the runner's RAM.
       CARGO_BUILD_JOBS: '2'
+      # One codegen unit stops rustc keeping several copies of the crate IR alive
+      # while fat LTO merges it; slower, but it is the last memory lever that keeps
+      # the published-build guard (fat LTO) intact.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
       CARGO_TERM_COLOR: always
 
     steps:
