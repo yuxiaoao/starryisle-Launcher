@@ -10,6 +10,7 @@ const { formatMessage, locale } = useVIntl()
 const messages = defineMessages({
     title: { id: 'app.stats.title', defaultMessage: 'Statistics' },
     instances: { id: 'app.stats.instances', defaultMessage: 'Instances' },
+    launches: { id: 'app.stats.launches', defaultMessage: 'Launches' },
     screenshots: { id: 'app.stats.screenshots', defaultMessage: 'Screenshots' },
     heatmap: { id: 'app.stats.heatmap', defaultMessage: 'Playtime' },
     less: { id: 'app.stats.less', defaultMessage: 'Less' },
@@ -315,13 +316,21 @@ onBeforeUnmount(() => {
         </p>
 
         <template v-else>
-            <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div class="grid grid-cols-2 gap-3 lg:grid-cols-5">
                 <div class="flex flex-col gap-1 rounded-xl bg-surface-2 p-4">
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.yearPlaytime, { year }) }}
                     </span>
                     <span class="text-xl font-semibold text-[var(--color-text-primary)]">
                         {{ formatDuration(yearSeconds) }}
+                    </span>
+                </div>
+                <div class="flex flex-col gap-1 rounded-xl bg-surface-2 p-4">
+                    <span class="text-xs text-[var(--color-text-tertiary)]">
+                        {{ formatMessage(messages.launches) }}
+                    </span>
+                    <span class="text-xl font-semibold text-[var(--color-text-primary)]">
+                        {{ data.launchCount }}
                     </span>
                 </div>
                 <div class="flex flex-col gap-1 rounded-xl bg-surface-2 p-4">
