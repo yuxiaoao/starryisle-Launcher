@@ -280,10 +280,8 @@ pub async fn overview(
             // A version without a readable catalogue must not empty the intersection.
             continue;
         }
-        let ids: std::collections::HashSet<String> = catalog
-            .iter()
-            .map(|entry| entry.id.clone())
-            .collect();
+        let ids: std::collections::HashSet<String> =
+            catalog.iter().map(|entry| entry.id.clone()).collect();
         common = Some(match common {
             None => ids,
             Some(previous) => previous.intersection(&ids).cloned().collect(),
