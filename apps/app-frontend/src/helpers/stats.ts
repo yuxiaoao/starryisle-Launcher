@@ -22,6 +22,7 @@ export type StatsTimelineEntry = {
 
 export type StatsOverview = {
     totalSeconds: number
+    launchCount: number
     instanceCount: number
     screenshotCount: number
     achievementTotal: number
