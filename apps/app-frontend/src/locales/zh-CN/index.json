@@ -19211,6 +19211,9 @@
   "app.stats.achievement-instance": {
     "message": "实例"
   },
+  "app.stats.achievement-total-hint": {
+    "message": "总数统计你所有已安装版本中可获得的成就。"
+  },
   "app.stats.achievement-unlocked-at": {
     "message": "解锁时间"
   },
