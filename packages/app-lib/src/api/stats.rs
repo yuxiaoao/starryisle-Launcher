@@ -42,6 +42,7 @@ pub struct TimelineEntry {
 #[serde(rename_all = "camelCase")]
 pub struct StatsOverview {
     pub total_seconds: u64,
+    pub launch_count: u64,
     pub instance_count: u64,
     pub screenshot_count: u64,
     pub achievement_total: u64,
@@ -233,6 +234,8 @@ pub async fn overview(
 
     let total_seconds =
         playtime::get_total_seconds(&state.pool).await?.max(0) as u64;
+    let launch_count =
+        playtime::get_total_launches(&state.pool).await?.max(0) as u64;
     let instances = playtime::get_instance_totals(&state.pool)
         .await?
         .into_iter()
@@ -353,6 +356,7 @@ pub async fn overview(
 
     let overview = StatsOverview {
         total_seconds,
+        launch_count,
         instance_count,
         screenshot_count,
         achievement_total: achievement_total as u64,
