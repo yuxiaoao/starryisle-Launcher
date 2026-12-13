@@ -30,6 +30,47 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
     {
+        id: 'launcher-1.1.0',
+        version: '1.1.0',
+        publishedAt: '2026-12-13',
+        title: {
+            'en-US': 'StarryIsle Launcher 1.1.0',
+            'zh-CN': 'StarryIsle Launcher 1.1.0',
+        },
+        changes: {
+            added: [
+                {
+                    'en-US': 'A launch count card on the statistics page.',
+                    'zh-CN': '统计页新增「启动次数」卡片。',
+                },
+                {
+                    'en-US':
+                        'Clicking an entry in the achievement timeline opens its details: icon, id, instance, world and unlock time.',
+                    'zh-CN': '成就时间线可点击查看详情：图标、成就 ID、实例、世界与解锁时间。',
+                },
+            ],
+            fixed: [
+                {
+                    'en-US':
+                        'Recipe entries are no longer counted as achievements, so the total reflects real advancements.',
+                    'zh-CN': '不再把配方条目计入成就，成就总数恢复为真实成就数。',
+                },
+                {
+                    'en-US':
+                        'The instance removal preview command is registered again, so the removal dialog works.',
+                    'zh-CN': '修复实例删除预览命令未注册的问题，删除对话框恢复正常。',
+                },
+                {
+                    'en-US':
+                        'Synced upstream 1.11.4: CurseForge update ordering, content review while playing, download fallbacks and Java runtime checks.',
+                    'zh-CN':
+                        '同步上游 1.11.4：CurseForge 更新顺序、游戏运行时可评审内容、下载回退与 Java 运行时校验等修复。',
+                },
+            ],
+        },
+    },
+
+    {
         id: 'launcher-1.0.8',
         version: '1.0.8',
         publishedAt: '2026-11-07',
