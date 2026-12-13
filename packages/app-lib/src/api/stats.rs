@@ -234,8 +234,7 @@ pub async fn overview(
 
     let total_seconds =
         playtime::get_total_seconds(&state.pool).await?.max(0) as u64;
-    let launch_count =
-        playtime::get_total_launches(&state.pool).await?.max(0) as u64;
+    let launch_count = playtime::get_total_launches(&state.pool).await?.max(0) as u64;
     let instances = playtime::get_instance_totals(&state.pool)
         .await?
         .into_iter()
