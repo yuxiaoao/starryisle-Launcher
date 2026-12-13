@@ -19220,6 +19220,9 @@
   "app.stats.close": {
     "message": "关闭"
   },
+  "app.stats.launches": {
+    "message": "启动次数"
+  },
   "app.symlink-warning.delete.body": {
     "message": "此实例为共享实例。当前操作将删除共享的 {path}。"
   },
