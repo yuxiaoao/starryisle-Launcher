@@ -19202,6 +19202,24 @@
   "app.splash.updating-app-directory": {
     "message": "正在更新应用目录……"
   },
+  "app.stats.achievement-details": {
+    "message": "成就详情"
+  },
+  "app.stats.achievement-id": {
+    "message": "成就 ID"
+  },
+  "app.stats.achievement-instance": {
+    "message": "实例"
+  },
+  "app.stats.achievement-unlocked-at": {
+    "message": "解锁时间"
+  },
+  "app.stats.achievement-world": {
+    "message": "世界"
+  },
+  "app.stats.close": {
+    "message": "关闭"
+  },
   "app.symlink-warning.delete.body": {
     "message": "此实例为共享实例。当前操作将删除共享的 {path}。"
   },
