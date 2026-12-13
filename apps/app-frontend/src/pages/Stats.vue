@@ -545,7 +545,6 @@ onBeforeUnmount(() => {
                                 type="button"
                                 class="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-surface-3"
                                 @click="selected = entry"
-                                class="flex items-center gap-2"
                             >
                                 <img
                                     v-if="iconUrl(entry.iconPath)"
@@ -565,7 +564,7 @@ onBeforeUnmount(() => {
                                         {{ entry.instanceName }} / {{ entry.worldName }}
                                     </p>
                                 </div>
-                            </div>
+                            </button>
                         </div>
                     </div>
                 </section>
