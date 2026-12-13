@@ -249,10 +249,11 @@ pub async fn overview(
     let instance_count = instance_list.len() as u64;
 
     let mut screenshot_count = 0u64;
-    // Known achievement ids across every installed version (union, not the
-    // biggest catalogue, so completions can never exceed the total).
-    let mut known_ids: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
+    // The denominator counts the achievements every installed version offers, so
+    // "23 / 122" means the same thing whatever mix of versions is installed. The
+    // union of all catalogues grew with every extra version and read as a total
+    // nobody could ever reach.
+    let mut common: Option<std::collections::HashSet<String>> = None;
     // First unlock per achievement, taken across every instance, world and player.
     let mut first_unlocks: HashMap<String, (String, Option<i64>, String)> =
         HashMap::new();
@@ -262,7 +263,6 @@ pub async fn overview(
 
     for meta in &instance_list {
         let id = meta.instance.id.clone();
-        let name = meta.instance.name.clone();
 
         if let Ok(root) = get_full_path(&id).await {
             screenshot_count += count_screenshots(&root);
@@ -272,11 +272,29 @@ pub async fn overview(
             .await
             .unwrap_or_default();
         for entry in &catalog {
-            known_ids.insert(entry.id.clone());
             catalog_meta.entry(entry.id.clone()).or_insert_with(|| {
                 (entry.title.clone(), entry.icon_path.clone())
             });
         }
+        if catalog.is_empty() {
+            // A version without a readable catalogue must not empty the intersection.
+            continue;
+        }
+        let ids: std::collections::HashSet<String> = catalog
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        common = Some(match common {
+            None => ids,
+            Some(previous) => previous.intersection(&ids).cloned().collect(),
+        });
+    }
+
+    let known_ids = common.unwrap_or_default();
+
+    for meta in &instance_list {
+        let id = meta.instance.id.clone();
+        let name = meta.instance.name.clone();
 
         let worlds: Vec<WorldSummary> =
             list_worlds(&id).await.unwrap_or_default();
