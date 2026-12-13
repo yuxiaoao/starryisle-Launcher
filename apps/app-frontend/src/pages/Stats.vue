@@ -30,6 +30,18 @@ const messages = defineMessages({
         defaultMessage: 'No statistics yet. Start the game and your records will show up here.',
     },
     loading: { id: 'app.stats.loading', defaultMessage: 'Collecting statistics…' },
+    achievementDetails: {
+        id: 'app.stats.achievement-details',
+        defaultMessage: 'Achievement details',
+    },
+    achievementId: { id: 'app.stats.achievement-id', defaultMessage: 'Achievement ID' },
+    achievementInstance: { id: 'app.stats.achievement-instance', defaultMessage: 'Instance' },
+    achievementWorld: { id: 'app.stats.achievement-world', defaultMessage: 'World' },
+    achievementUnlockedAt: {
+        id: 'app.stats.achievement-unlocked-at',
+        defaultMessage: 'Unlocked',
+    },
+    close: { id: 'app.stats.close', defaultMessage: 'Close' },
     hours: { id: 'app.stats.hours', defaultMessage: '{hours} h {minutes} min' },
     hoursOnly: { id: 'app.stats.hours-only', defaultMessage: '{hours} h' },
     minutes: { id: 'app.stats.minutes', defaultMessage: '{minutes} min' },
@@ -239,6 +251,16 @@ function heatCellLabel(day: { date: string; seconds: number; topInstance: string
     return day.topInstance
         ? `${day.date} · ${duration} · ${day.topInstance}`
         : `${day.date} · ${duration}`
+}
+
+const selected = ref<StatsOverview['timeline'][number] | null>(null)
+
+function formatDateTime(value: number | null): string {
+    if (!value) return formatMessage(messages.timeUnknown)
+    const date = new Date(value)
+    return `${formatDate(value)} ${String(date.getHours()).padStart(2, '0')}:${String(
+        date.getMinutes(),
+    ).padStart(2, '0')}`
 }
 
 function iconUrl(path: string | null): string | null {
@@ -482,10 +504,12 @@ onBeforeUnmount(() => {
                             <span class="text-xs font-medium text-[var(--color-text-tertiary)]">
                                 {{ group.date }}
                             </span>
-                            <div
+                            <button
                                 v-for="entry in group.entries"
                                 :key="entry.id"
-                                class="flex items-center gap-2"
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-surface-3"
+                                @click="selected = entry"
                             >
                                 <img
                                     v-if="iconUrl(entry.iconPath)"
@@ -505,7 +529,7 @@ onBeforeUnmount(() => {
                                         {{ entry.instanceName }} / {{ entry.worldName }}
                                     </p>
                                 </div>
-                            </div>
+                            </button>
                         </div>
 
                         <div v-if="timeUnknownEntries.length > 0" class="flex flex-col gap-1.5">
@@ -515,9 +539,12 @@ onBeforeUnmount(() => {
                                     · {{ formatMessage(messages.timeUnknownHint) }}
                                 </span>
                             </span>
-                            <div
+                            <button
                                 v-for="entry in timeUnknownEntries"
                                 :key="entry.id"
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-surface-3"
+                                @click="selected = entry"
                                 class="flex items-center gap-2"
                             >
                                 <img
@@ -544,6 +571,60 @@ onBeforeUnmount(() => {
                 </section>
             </div>
         </template>
+
+        <div
+            v-if="selected"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            @click.self="selected = null"
+        >
+            <div class="w-full max-w-md rounded-2xl bg-surface-2 p-5 shadow-xl">
+                <div class="flex items-start gap-3">
+                    <img
+                        v-if="iconUrl(selected.iconPath)"
+                        :src="iconUrl(selected.iconPath) ?? ''"
+                        :alt="selected.title"
+                        class="size-12 shrink-0 object-contain [image-rendering:pixelated]"
+                    />
+                    <div class="min-w-0 flex-1">
+                        <h3 class="m-0 text-lg font-semibold text-[var(--color-text-primary)]">
+                            {{ selected.title }}
+                        </h3>
+                        <p class="m-0 mt-1 break-all text-xs text-[var(--color-text-tertiary)]">
+                            {{ selected.id }}
+                        </p>
+                    </div>
+                </div>
+                <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+                    <dt class="text-[var(--color-text-tertiary)]">
+                        {{ formatMessage(messages.achievementInstance) }}
+                    </dt>
+                    <dd class="m-0 truncate text-[var(--color-text-primary)]">
+                        {{ selected.instanceName }}
+                    </dd>
+                    <dt class="text-[var(--color-text-tertiary)]">
+                        {{ formatMessage(messages.achievementWorld) }}
+                    </dt>
+                    <dd class="m-0 truncate text-[var(--color-text-primary)]">
+                        {{ selected.worldName }}
+                    </dd>
+                    <dt class="text-[var(--color-text-tertiary)]">
+                        {{ formatMessage(messages.achievementUnlockedAt) }}
+                    </dt>
+                    <dd class="m-0 text-[var(--color-text-primary)]">
+                        {{ formatDateTime(selected.completedAt) }}
+                    </dd>
+                </dl>
+                <div class="mt-5 flex justify-end">
+                    <button
+                        type="button"
+                        class="rounded-lg bg-surface-4 px-3 py-1.5 text-sm text-[var(--color-text-primary)] transition-colors hover:bg-surface-5"
+                        @click="selected = null"
+                    >
+                        {{ formatMessage(messages.close) }}
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 </template>
 <style scoped>
