@@ -326,7 +326,9 @@ onBeforeUnmount(() => {
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.yearPlaytime, { year }) }}
                     </span>
-                    <span class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]">
+                    <span
+                        class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]"
+                    >
                         {{ formatDuration(yearSeconds) }}
                     </span>
                 </div>
@@ -334,7 +336,9 @@ onBeforeUnmount(() => {
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.launches) }}
                     </span>
-                    <span class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]">
+                    <span
+                        class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]"
+                    >
                         {{ data.launchCount }}
                     </span>
                 </div>
@@ -342,7 +346,9 @@ onBeforeUnmount(() => {
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.instances) }}
                     </span>
-                    <span class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]">
+                    <span
+                        class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]"
+                    >
                         {{ data.instanceCount }}
                     </span>
                 </div>
@@ -350,7 +356,9 @@ onBeforeUnmount(() => {
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.screenshots) }}
                     </span>
-                    <span class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]">
+                    <span
+                        class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]"
+                    >
                         {{ data.screenshotCount }}
                     </span>
                 </div>
@@ -361,7 +369,9 @@ onBeforeUnmount(() => {
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.yearAchievements, { year }) }}
                     </span>
-                    <span class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]">
+                    <span
+                        class="whitespace-nowrap text-lg font-semibold text-[var(--color-text-primary)]"
+                    >
                         {{ yearUnlocked }}
                         <span class="text-sm font-normal text-[var(--color-text-tertiary)]">
                             / {{ data.achievementTotal }}
