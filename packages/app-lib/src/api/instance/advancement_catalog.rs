@@ -34,7 +34,7 @@ struct CachedCatalog {
 }
 
 /// Bumped whenever the extraction logic changes, so old caches are rebuilt.
-const CACHE_VERSION: u32 = 5;
+const CACHE_VERSION: u32 = 6; // 6: recipe entries no longer counted as achievements
 
 /// Icons that live under an entity texture rather than an item texture.
 fn entity_icon(item: &str) -> Option<&'static str> {
@@ -429,6 +429,13 @@ pub async fn advancement_catalog(
                     .trim_end_matches(".json")
                     .trim_start_matches('/')
                     .to_string();
+                // Up to 1.20 the recipe book lived under `advancements/recipes/`.
+                // Those entries carry a display and used to be counted as
+                // achievements, which inflated the stats total with crafting
+                // recipes; they are not achievements in game and stay out.
+                if stem == "recipes" || stem.starts_with("recipes/") {
+                    continue;
+                }
                 let id = format!("minecraft:{stem}");
 
                 let title = display
