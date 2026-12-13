@@ -14573,6 +14573,12 @@
   "app.resources.feedback.instanceInstallJob.summary": {
     "message": "安装任务正在使用此实例。"
   },
+  "app.resources.feedback.instanceRecoveryDeferred.detail": {
+    "message": "请退出游戏后重试，以便启动器恢复实例文件。"
+  },
+  "app.resources.feedback.instanceRecoveryDeferred.summary": {
+    "message": "文件恢复正在等待游戏退出。"
+  },
   "app.resources.feedback.instanceRecoveryUnavailable.detail": {
     "message": "启动器无法读取一条安装恢复记录。请确认实例存储可用后重试。"
   },
