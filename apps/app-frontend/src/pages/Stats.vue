@@ -54,6 +54,11 @@ const messages = defineMessages({
         defaultMessage: 'Could not load statistics.',
     },
     yearPlaytime: { id: 'app.stats.year-playtime', defaultMessage: 'Playtime in {year}' },
+    achievementTotalHint: {
+        id: 'app.stats.achievement-total-hint',
+        defaultMessage:
+            'The total counts every achievement available in the versions you have installed.',
+    },
     yearAchievements: {
         id: 'app.stats.year-achievements',
         defaultMessage: 'Unlocked in {year}',
@@ -349,7 +354,10 @@ onBeforeUnmount(() => {
                         {{ data.screenshotCount }}
                     </span>
                 </div>
-                <div class="flex flex-col gap-1 rounded-xl bg-surface-2 p-4">
+                <div
+                    class="flex flex-col gap-1 rounded-xl bg-surface-2 p-4"
+                    :title="formatMessage(messages.achievementTotalHint)"
+                >
                     <span class="text-xs text-[var(--color-text-tertiary)]">
                         {{ formatMessage(messages.yearAchievements, { year }) }}
                     </span>
