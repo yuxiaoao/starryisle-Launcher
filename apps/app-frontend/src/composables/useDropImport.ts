@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 /**
  * Composable encapsulating the entire drag-and-drop import system.
  *
@@ -1446,12 +1449,11 @@ export function useDropImport(options: DropImportOptions) {
 
     function chooseImportMethod(options: {
         instances: SymlinkMethodInstance[]
+        allowSkip?: boolean
     }): Promise<SymlinkMethodChoice[]> {
         return new Promise((resolve) => {
             symlinkChoiceResolve = resolve
-            symlinkCardsModal.value?.show({
-                instances: options.instances,
-            })
+            symlinkCardsModal.value?.show(options)
         })
     }
 

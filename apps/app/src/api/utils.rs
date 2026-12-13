@@ -1,10 +1,11 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 use tauri_plugin_opener::OpenerExt;
-use theseus::{
-    handler,
-    prelude::{CommandPayload, DirectoryInfo, app_db_backup_dir},
-};
+use theseus::prelude::{DirectoryInfo, app_db_backup_dir};
 
 use crate::api::{Result, TheseusSerializableError};
 use async_zip::tokio::write::ZipFileWriter;
@@ -29,7 +30,6 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             export_launcher_logs,
             show_app_db_backups_folder,
             progress_bars_list,
-            get_opening_command,
             get_minecraft_news
         ])
         .build()
@@ -868,51 +868,6 @@ pub async fn show_app_db_backups_folder<R: Runtime>(
     tokio::fs::create_dir_all(&path).await?;
     open_path(app, path).await;
     Ok(())
-}
-
-// Get opening command
-// For example, if a user clicks on an .mrpack to open the app.
-// This should be called once and only when the app is done booting up and ready to receive a command
-// Returns a Command struct- see events.js
-#[tracing::instrument(skip_all, level = "info")]
-#[tauri::command]
-#[cfg(target_os = "macos")]
-pub async fn get_opening_command(
-    state: tauri::State<'_, crate::macos::deep_link::InitialPayload>,
-) -> Result<Option<CommandPayload>> {
-    let payload = state.payload.lock().await;
-    let cmd_arg = std::env::args_os()
-        .nth(1)
-        .map(|path| path.to_string_lossy().to_string());
-
-    return if let Some(payload) = payload.as_ref() {
-        tracing::info!("opening command {}", command_log_label(payload));
-
-        Ok(Some(handler::parse_command(payload).await?))
-    } else if let Some(cmd_arg) = cmd_arg {
-        tracing::info!("opening command received");
-
-        Ok(Some(handler::parse_command(&cmd_arg).await?))
-    } else {
-        Ok(None)
-    };
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-#[tauri::command]
-#[cfg(not(target_os = "macos"))]
-pub async fn get_opening_command() -> Result<Option<CommandPayload>> {
-    // Tauri is not CLI, we use arguments as path to file to call
-    let cmd_arg = std::env::args_os().nth(1);
-
-    tracing::info!("opening command received");
-
-    let cmd_arg = cmd_arg.map(|path| path.to_string_lossy().to_string());
-    if let Some(cmd) = cmd_arg {
-        tracing::debug!("Opening command: {}", command_log_label(&cmd));
-        return Ok(Some(handler::parse_command(&cmd).await?));
-    }
-    Ok(None)
 }
 
 #[tracing::instrument(skip_all, level = "info")]

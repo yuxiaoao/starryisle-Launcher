@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::SegmentDownloadError;
 use super::client::{DownloadClients, is_h2_protocol_failure};
 #[cfg(test)]
@@ -125,6 +128,11 @@ async fn download_tail_candidate(
     let (response, final_url) = response;
     if let Some(telemetry) = &telemetry {
         telemetry.connected(response.version(), response.remote_addr());
+    }
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        return Err(SegmentDownloadError::RateLimited(
+            super::policy::retry_after(&response),
+        ));
     }
     let parsed_content_range = parse_content_range(&response);
     if response.status() != StatusCode::PARTIAL_CONTENT
@@ -274,11 +282,21 @@ pub(crate) async fn race_tail_candidates(
     tokio::select! {
         result = &mut first => match result {
             Ok(result) => Ok((result, 0)),
-            Err(first_error) => second.await.map(|result| (result, 1)).map_err(|_| first_error),
+            Err(error @ SegmentDownloadError::RateLimited(_)) => Err(error),
+            Err(first_error) => match second.await {
+                Ok(result) => Ok((result, 1)),
+                Err(error @ SegmentDownloadError::RateLimited(_)) => Err(error),
+                Err(_) => Err(first_error),
+            },
         },
         result = &mut second => match result {
             Ok(result) => Ok((result, 1)),
-            Err(second_error) => first.await.map(|result| (result, 0)).map_err(|_| second_error),
+            Err(error @ SegmentDownloadError::RateLimited(_)) => Err(error),
+            Err(second_error) => match first.await {
+                Ok(result) => Ok((result, 0)),
+                Err(error @ SegmentDownloadError::RateLimited(_)) => Err(error),
+                Err(_) => Err(second_error),
+            },
         },
     }
 }

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Theseus state management system
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
@@ -211,6 +215,8 @@ pub struct WarningPayload {
     pub instance_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub java_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) java_issue: Option<crate::api::jre::JavaUnavailableReason>,
 }
 
 #[derive(Serialize, Clone)]
@@ -426,6 +432,8 @@ pub enum InstancePayloadType {
     Synced,
     ContentChanged {
         revision: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        toggle_only: bool,
     },
     ServersUpdated,
     ScreenshotsUpdated,

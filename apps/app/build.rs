@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::process::Command;
 use tauri_build::{AppManifest, DefaultPermissionRule, InlinedPlugin};
 
@@ -719,6 +723,7 @@ fn main() {
                 InlinedPlugin::new()
                     .commands(&[
                         "instance_remove",
+                        "instance_preview_removal",
                         "instance_get_backup_repository_status",
                         "instance_move_backup_repository",
                         "instance_get_backup_config",
@@ -730,6 +735,8 @@ fn main() {
                         "instance_cancel_backup",
                         "instance_list_backup_operations",
                         "instance_list_backups",
+                        "instance_list_retained_backups",
+                        "instance_export_retained_backup",
                         "instance_delete_backup",
                         "instance_get_backup_restore_preview",
                         "instance_restore_backup",
@@ -1076,7 +1083,6 @@ fn main() {
                         "export_launcher_logs",
                         "show_app_db_backups_folder",
                         "progress_bars_list",
-                        "get_opening_command",
                         "get_minecraft_news",
                     ])
                     .default_permission(

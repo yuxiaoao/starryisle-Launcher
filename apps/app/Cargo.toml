@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
 [package]
 name = "theseus_gui"
 # The actual version is set by the theseus-build workflow on tagging
@@ -107,11 +111,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSArray",
+  "NSDate",
   "NSNotification",
   "NSObjCRuntime",
   "NSOperation",
   "NSRunLoop",
   "NSString",
+  "NSTimer",
   "block2",
 ] }
 

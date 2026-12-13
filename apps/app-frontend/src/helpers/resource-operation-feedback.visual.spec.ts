@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { IntlMessageFormat } from 'intl-messageformat'
 import { expect, it, vi } from 'vitest'
 
@@ -49,6 +52,10 @@ const cases: [string, ResourceFailureKind][] = [
     ['instance changed after review', 'stale'],
     ['plan was revised or already queued', 'planExpired'],
     ['instance is not ready for resource changes', 'instanceBusy'],
+    [
+        'invalid resource request: Invalid input: File recovery deferred while the instance is running',
+        'instanceRecoveryDeferred',
+    ],
     ['unknown instance', 'instanceMissing'],
     ['resource cache unavailable: diagnostic', 'cache'],
     ['resource database unavailable: diagnostic', 'database'],

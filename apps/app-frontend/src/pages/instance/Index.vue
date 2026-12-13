@@ -1,3 +1,7 @@
+<!-- SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors -->
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 <template>
     <div
         v-if="instance"
@@ -220,9 +224,17 @@
                                     },
                                 ]"
                             >
-                                <div class="w-0 text-xl relative top-0.5 right-2.5">
-                                    <DropdownIcon />
-                                </div>
+                                <template #trigger>
+                                    <Button
+                                        type="colored"
+                                        color="brand"
+                                        size="xl"
+                                        icon-only
+                                        :label="formatMessage(commonMessages.moreOptionsButton)"
+                                    >
+                                        <DropdownIcon />
+                                    </Button>
+                                </template>
 
                                 <template #join_server>
                                     <PlayIcon />

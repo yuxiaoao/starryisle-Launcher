@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Golden-set regression for the managed-resource generator (spec §6.3.2
 // criterion 3): every historical item must appear in the generated set G, so a
 // generator that silently captures less fails instead of passing quietly.
@@ -92,7 +95,6 @@ export const GOLDEN = {
         'theseus_gui::api::schematic_preview::REQUEST_CANCELLATIONS',
         'theseus_gui::api::schematic_preview::SESSIONS',
         'theseus_gui::api::search_cancellation::SEARCH_CANCELLATIONS',
-        'theseus_gui::macos::deep_link::InitialPayload.payload',
     ],
     // Cross-line declarations (design v8 §4.3); fixtures F1–F5 and F7 parse them.
     'G-4': [

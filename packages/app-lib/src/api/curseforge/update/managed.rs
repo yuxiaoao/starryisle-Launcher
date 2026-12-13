@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! CurseForge modpack update managed.
 
 use crate::api::curseforge::archive::{loader_type, looks_like_game_version};
@@ -7,14 +10,14 @@ use crate::api::curseforge::dto::{
     CurseForgeModpackInstallRequest, CurseForgeModpackInstallResult,
 };
 use crate::api::curseforge::modpack::{
-    get_modpack_expected_members_with_reporter, install_modpack_with_reporter,
+    get_modpack_expected_members_with_reporter, install_modpack_inner,
 };
 use crate::api::curseforge::selection::persist_manual_download;
 use crate::install::{InstallJobEventKind, InstallProgressReporter};
 use crate::state::instances::commands::materialization_path_key;
 use crate::state::{
     ContentProviderRef, ContentSourceKind, CurseForgeFileId,
-    CurseForgeProjectId, EditInstance, InstanceLink,
+    CurseForgeProjectId, InstanceLink,
 };
 use crate::util::fetch::sha1_file_async;
 use crate::{ErrorKind, State};
@@ -173,7 +176,8 @@ pub(crate) async fn update_managed_modpack_with_reporter(
     } else {
         None
     };
-    let result = match install_modpack_with_reporter(
+    let mut installed = Vec::new();
+    let result = match install_modpack_inner(
         CurseForgeModpackInstallRequest {
             instance_id: instance_id.to_string(),
             project_id,
@@ -182,6 +186,22 @@ pub(crate) async fn update_managed_modpack_with_reporter(
             allow_target_change: true,
         },
         reporter,
+        async |content| {
+            if backup.is_some() {
+                installed.clone_from(&content.installed);
+            }
+            finalize_updated_content(
+                instance_id,
+                &metadata.applied_content_set.id,
+                &members,
+                &entries,
+                &original_files,
+                &expected,
+                &content.installed,
+                &state,
+            )
+            .await
+        },
     )
     .await
     {
@@ -193,7 +213,7 @@ pub(crate) async fn update_managed_modpack_with_reporter(
                     &metadata,
                     &members,
                     backup,
-                    &[],
+                    &installed,
                     &state,
                 )
                 .await?;
@@ -218,52 +238,6 @@ pub(crate) async fn update_managed_modpack_with_reporter(
         return Ok(result);
     }
 
-    // `install_modpack_with_reporter` resolves the target manifest and writes
-    // the resulting Minecraft/loader metadata before returning. Read that
-    // committed content set so the reconciliation edit cannot overwrite a
-    // newly selected loader version with the pre-update instance metadata.
-    let updated_content_set =
-        crate::state::instances::adapters::sqlite::content_sets::get_applied_content_set(
-            instance_id,
-            &state.pool,
-        )
-        .await?
-        .ok_or_else(|| {
-            ErrorKind::InputError(
-                "Instance has no applied content set after CurseForge update"
-                    .to_string(),
-            )
-        })?;
-
-    finalize_updated_content(
-        instance_id,
-        &metadata.applied_content_set.id,
-        &members,
-        &entries,
-        &original_files,
-        &expected,
-        &result.content.installed,
-        &state,
-    )
-    .await?;
-    crate::api::instance::edit(
-        instance_id,
-        EditInstance {
-            link: Some(InstanceLink::CurseForgeModpack {
-                project_id: project_id.to_string(),
-                version_id: file_id.to_string(),
-            }),
-            content_set_patch: Some(crate::state::AppliedContentSetPatch {
-                source_kind: Some(ContentSourceKind::CurseForge),
-                game_version: Some(updated_content_set.game_version),
-                protocol_version: Some(None),
-                loader: Some(updated_content_set.loader),
-                loader_version: Some(updated_content_set.loader_version),
-            }),
-            ..EditInstance::default()
-        },
-    )
-    .await?;
     Ok(result)
 }
 

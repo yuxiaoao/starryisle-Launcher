@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! CurseForge install entry.
 
 use super::*;
@@ -141,6 +144,7 @@ pub(crate) async fn install_world_file(
         reporter.map(|reporter| (reporter, tracking_path.as_str())),
         None,
         true,
+        0,
     )
     .await?;
     // The UI's world import takes this same lock before it writes, so the
@@ -357,6 +361,7 @@ pub(crate) async fn install_file_with_metrics(
                     .pre_resolved_relative_path
                     .as_deref(),
                 expected_file_name: request.expected_file_name.as_deref(),
+                remaining_mods: 0,
             })
             .await?;
         let relative_path = downloaded.relative_path.clone();

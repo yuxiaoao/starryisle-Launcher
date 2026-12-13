@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
@@ -16,6 +19,36 @@ vi.mock('../composables/i18n', async () => {
             locale: ref('en-US'),
             formatMessage: (value: { defaultMessage: string }) => value.defaultMessage,
         }),
+    }
+})
+
+it('keeps the source qualifier in an installed project exclusion', () => {
+    let state!: ReturnType<typeof useSearch>
+    const wrapper = mount(
+        defineComponent({
+            setup() {
+                state = useSearch(
+                    ref(['mod']),
+                    ref({ gameVersions: [], loaders: [], categories: [] }),
+                    ref([
+                        {
+                            type: 'project_id',
+                            option: 'project_id:curseforge:238222',
+                            negative: true,
+                        },
+                    ]),
+                    undefined,
+                    undefined,
+                    true,
+                )
+                return () => null
+            },
+        }),
+    )
+    try {
+        expect(state.newFilters.value).toContain('curseforge:238222')
+    } finally {
+        wrapper.unmount()
     }
 })
 

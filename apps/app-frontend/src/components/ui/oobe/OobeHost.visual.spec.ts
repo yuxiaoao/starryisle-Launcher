@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import {
     I18N_INJECTION_KEY,
     type ImportableLauncher,
@@ -261,6 +264,26 @@ async function render(
 function heading() {
     return document.querySelector('.oobe-root h1')?.textContent?.trim()
 }
+
+it('reserves the macOS window controls inside the exposed OOBE titlebar', async () => {
+    const documentRoot = document.documentElement
+    const pagePadding = getComputedStyle(documentRoot).paddingLeft
+    const { wrapper } = await render()
+    documentRoot.classList.add('mac')
+    try {
+        const header = wrapper.get('header.oobe-titlebar').element
+        expect(wrapper.getComponent(OobeHost).vm.titlebarAnchor).toBe(header)
+        const rootFontSize = Number.parseFloat(getComputedStyle(documentRoot).fontSize)
+        for (const theme of ['dark', 'light'] as const) {
+            applyTheme(theme)
+            expect(getComputedStyle(documentRoot).paddingLeft).toBe(pagePadding)
+            expect(getComputedStyle(header).paddingLeft).toBe(`${rootFontSize * 5}px`)
+            expect(header.getBoundingClientRect().left).toBe(0)
+        }
+    } finally {
+        documentRoot.classList.remove('mac')
+    }
+})
 
 function button(label: string) {
     return Array.from(document.querySelectorAll<HTMLButtonElement>('.oobe-root button')).find(
@@ -936,6 +959,7 @@ it('uses shared game folders directly and imports only the selected version with
     button('导入 1 个实例')!.click()
     await vi.waitFor(() =>
         expect(chooseImportMethod).toHaveBeenCalledWith({
+            allowSkip: true,
             instances: [
                 {
                     name: '1.20.1',
@@ -956,6 +980,63 @@ it('uses shared game folders directly and imports only the selected version with
     expect(checkboxes[0]!.getAttribute('aria-checked')).toBe('false')
     expect(checkboxes[1]!.getAttribute('aria-checked')).toBe('true')
     await shot('oobe-migration-shared-zh')
+})
+
+it('queues only the confirmed Modrinth profile when multiple selections share a display name', async () => {
+    const base = 'C:/Users/Steve/AppData/Roaming/ModrinthApp'
+    const instances = ['missing-world', 'present-world'].map((key) => ({
+        name: 'Shared name',
+        path: `D:/Modrinth Data/profiles/${key}`,
+        source_key: key,
+    }))
+    const { chooseImportMethod } = await render('en-US', migrationOnly, [
+        { name: 'ModrinthApp', path: base, instances },
+    ])
+    chooseImportMethod.mockResolvedValue([
+        {
+            instanceIndex: 1,
+            instanceName: 'Shared name',
+            instancePath: instances[1].path,
+            symlink: false,
+            gameVersion: '1.21.1',
+            loader: 'fabric',
+            loaderVersion: '0.16.9',
+        },
+    ])
+    await waitFor(() => document.querySelectorAll('.oobe-root [role="checkbox"]').length === 3, {
+        label: 'Modrinth profiles',
+    })
+    document.querySelector<HTMLButtonElement>('.oobe-root [role="checkbox"]')!.click()
+    await flushPromises()
+    button('Import 2 instances')!.click()
+    await waitFor(() => !!button('Next'), { label: 'one import queued' })
+    expect(chooseImportMethod).toHaveBeenCalledWith({
+        allowSkip: true,
+        instances: instances.map((instance) => ({
+            name: instance.name,
+            path: instance.path,
+            sourceKey: instance.source_key,
+            launcherType: 'ModrinthApp',
+            basePath: base,
+        })),
+    })
+    expect(
+        backend.invoke.mock.calls.filter(
+            ([command]) => command === 'plugin:install|install_import_instance',
+        ),
+    ).toEqual([
+        [
+            'plugin:install|install_import_instance',
+            expect.objectContaining({
+                basePath: base,
+                instanceFolder: 'present-world',
+                instancePath: instances[1].path,
+                gameVersion: '1.21.1',
+                loader: 'fabric',
+                loaderVersion: '0.16.9',
+            }),
+        ],
+    ])
 })
 
 it('uses the official shared game folder in place in the light theme', async () => {

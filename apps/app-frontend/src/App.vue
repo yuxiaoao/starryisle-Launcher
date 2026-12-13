@@ -1,3 +1,7 @@
+<!-- SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors -->
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 <script setup lang="ts">
 import '@/assets/stylesheets/window-frame.css'
 
@@ -181,12 +185,7 @@ import {
 import { resolveAllBindings } from '@/helpers/shortcut-bindings'
 import { getSidebarExpanded, setSidebarExpanded } from '@/helpers/sidebar-state.ts'
 import { createStartupProgress } from '@/helpers/startup-progress'
-import {
-    type DirectoryMoveWarning,
-    get_opening_command,
-    initialize_state,
-    set_discord_activity,
-} from '@/helpers/state'
+import { type DirectoryMoveWarning, initialize_state, set_discord_activity } from '@/helpers/state'
 import { applyThemeRuntime, reapplyThemeRuntime } from '@/helpers/theme-pack-runtime'
 import {
     createThemePackPagesRefresher,
@@ -272,6 +271,7 @@ interface WarningPayload {
     message: string
     kind: string
     java_version?: number
+    java_issue?: Parameters<InstanceType<typeof MissingJavaModal>['show']>[1]
     instance_id?: string
     instance_name?: string
 }
@@ -523,11 +523,15 @@ let stopMcpStateSync: (() => void) | undefined
 const privacyConsentModal = ref<InstanceType<typeof PrivacyConsentModal>>()
 const privacyConsentPending = ref(false)
 const titlebar = ref<InstanceType<typeof AppTitlebar>>()
-const titlebarAnchor = computed<HTMLElement | undefined>(() => titlebar.value?.$el)
+const oobeHost = ref<InstanceType<typeof OobeHost>>()
+const titlebarAnchor = computed<HTMLElement | undefined>(() =>
+    oobeVisible.value ? oobeHost.value?.titlebarAnchor : titlebar.value?.$el,
+)
 let titlebarAnchorObserver: ResizeObserver | undefined
 let titlebarAnchorFrame: number | undefined
 let titlebarAnchorUpdatePending = false
 let titlebarAnchorUpdateRunning = false
+let titlebarAnchorActive = false
 
 async function updateNativeTrafficLightAnchor() {
     if (titlebarAnchorUpdateRunning) {
@@ -538,21 +542,26 @@ async function updateNativeTrafficLightAnchor() {
     titlebarAnchorUpdateRunning = true
     do {
         titlebarAnchorUpdatePending = false
-        const anchorElement = titlebarAnchor.value
-        if (!anchorElement || os.value !== 'MacOS') break
+        if (os.value !== 'MacOS') break
 
-        const rect = anchorElement.getBoundingClientRect()
+        const element = titlebarAnchor.value
+        const rect = element?.isConnected ? element.getBoundingClientRect() : undefined
+        const { clientWidth, clientHeight } = document.documentElement
+        const anchor =
+            rect && rect.width > 0 && rect.height > 0 && clientWidth > 0 && clientHeight > 0
+                ? {
+                      x: rect.x,
+                      y: rect.y,
+                      width: rect.width,
+                      height: rect.height,
+                      viewportWidth: clientWidth,
+                      viewportHeight: clientHeight,
+                  }
+                : null
+        if (!anchor && !titlebarAnchorActive) break
         try {
-            await invoke('update_traffic_lights_anchor', {
-                anchor: {
-                    x: rect.x,
-                    y: rect.y,
-                    width: rect.width,
-                    height: rect.height,
-                    viewportWidth: document.documentElement.clientWidth,
-                    viewportHeight: document.documentElement.clientHeight,
-                },
-            })
+            await invoke('update_traffic_lights_anchor', { anchor })
+            titlebarAnchorActive = anchor !== null
         } catch (error) {
             console.warn('Failed to update the native traffic-light anchor', error)
         }
@@ -572,6 +581,8 @@ function stopNativeTrafficLightAnchorTracking() {
     titlebarAnchorObserver?.disconnect()
     titlebarAnchorObserver = undefined
     window.removeEventListener('resize', scheduleNativeTrafficLightAnchorUpdate)
+    window.removeEventListener('focus', scheduleNativeTrafficLightAnchorUpdate)
+    document.removeEventListener('visibilitychange', scheduleNativeTrafficLightAnchorUpdate)
     window.visualViewport?.removeEventListener('resize', scheduleNativeTrafficLightAnchorUpdate)
     window.visualViewport?.removeEventListener('scroll', scheduleNativeTrafficLightAnchorUpdate)
     if (titlebarAnchorFrame !== undefined) {
@@ -580,18 +591,32 @@ function stopNativeTrafficLightAnchorTracking() {
     }
 }
 
-watch([() => os.value, titlebarAnchor], ([platform, anchorElement]) => {
-    stopNativeTrafficLightAnchorTracking()
-    if (platform !== 'MacOS' || !anchorElement) return
+watch(
+    [os, titlebarAnchor],
+    ([platform, anchorElement]) => {
+        stopNativeTrafficLightAnchorTracking()
+        if (platform !== 'MacOS') return
 
-    titlebarAnchorObserver = new ResizeObserver(scheduleNativeTrafficLightAnchorUpdate)
-    titlebarAnchorObserver.observe(anchorElement)
-    titlebarAnchorObserver.observe(document.documentElement)
-    window.addEventListener('resize', scheduleNativeTrafficLightAnchorUpdate)
-    window.visualViewport?.addEventListener('resize', scheduleNativeTrafficLightAnchorUpdate)
-    window.visualViewport?.addEventListener('scroll', scheduleNativeTrafficLightAnchorUpdate)
-    scheduleNativeTrafficLightAnchorUpdate()
-})
+        if (anchorElement) {
+            titlebarAnchorObserver = new ResizeObserver(scheduleNativeTrafficLightAnchorUpdate)
+            titlebarAnchorObserver.observe(anchorElement)
+            titlebarAnchorObserver.observe(document.documentElement)
+            window.addEventListener('resize', scheduleNativeTrafficLightAnchorUpdate)
+            window.addEventListener('focus', scheduleNativeTrafficLightAnchorUpdate)
+            document.addEventListener('visibilitychange', scheduleNativeTrafficLightAnchorUpdate)
+            window.visualViewport?.addEventListener(
+                'resize',
+                scheduleNativeTrafficLightAnchorUpdate,
+            )
+            window.visualViewport?.addEventListener(
+                'scroll',
+                scheduleNativeTrafficLightAnchorUpdate,
+            )
+        }
+        scheduleNativeTrafficLightAnchorUpdate()
+    },
+    { flush: 'post' },
+)
 const updateAnnouncementModal = ref()
 const closeChoiceModal = ref<InstanceType<typeof NewModal>>()
 const backupExitModal = ref<InstanceType<typeof NewModal>>()
@@ -601,6 +626,7 @@ const closeChoiceRemember = ref(false)
 const closeRequestInProgress = ref(false)
 let allowWindowClose = false
 let unlistenCloseRequested: (() => void) | undefined
+let unlistenCommand: (() => void) | undefined
 let unlistenLightweightModeError: (() => void) | undefined
 let unlistenSystemAccentColor: (() => void) | undefined
 let maximizedStateTimer: ReturnType<typeof setTimeout> | undefined
@@ -981,6 +1007,7 @@ onUnmounted(async () => {
     window.removeEventListener('mousedown', handleShortcutMouse, true)
     window.removeEventListener('wheel', handleShortcutWheel, { capture: true })
     unlistenCloseRequested?.()
+    unlistenCommand?.()
     unlistenLightweightModeError?.()
     unlistenSystemAccentColor?.()
     document.body.removeEventListener('click', handleClick)
@@ -1659,6 +1686,7 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
     if (defaultPageRoute && defaultPageRoute !== '/') await router.push(defaultPageRoute)
 
     os.value = await getOS()
+    document.documentElement.classList.add(os.value === 'MacOS' ? 'mac' : 'windows')
     const dev = await isDev()
     isDevEnvironment.value = dev
     pendingUpdateAnnouncementVersion.value = pending_update_toast_for_version
@@ -1745,7 +1773,8 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
         }
 
         if (e.kind === 'missing_java') {
-            if (e.java_version !== undefined) missingJavaModal.value?.show(e.java_version)
+            if (e.java_version !== undefined)
+                missingJavaModal.value?.show(e.java_version, e.java_issue)
             return
         }
 
@@ -1805,13 +1834,6 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
     stopNativeEditMenu?.()
     stopNativeEditMenu = installNativeEditMenuBoundary(!dev)
 
-    const osType = await getOsType()
-    if (osType === 'macos') {
-        document.getElementsByTagName('html')[0].classList.add('mac')
-    } else {
-        document.getElementsByTagName('html')[0].classList.add('windows')
-    }
-
     await drop_classify_progress_listener((payload: DropClassifyProgressPayload) => {
         if (dropProcessingNotificationId.value === null) return
         const name = payload.currentItem?.split(/[/\\]/).pop() || 'file'
@@ -1823,7 +1845,7 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
         }).id
     })
 
-    get_opening_command().then(handleCommand)
+    void connectOpeningCommands().catch(handleError)
 }
 
 type SystemAccentColorPayload = {
@@ -2496,35 +2518,40 @@ onMounted(() => {
     )
     setModpackAlreadyInstalledModal(modpackAlreadyInstalledModal.value)
     setServerAddServerToInstanceModal(addServerToInstanceModal.value)
-    void (async () => {
-        try {
-            const ready = await invoke<{
-                pending_crashes: { instance_id: string; uuid: string }[]
-                pending_commands: Parameters<typeof handleCommand>[0][]
-            }>('lightweight_mode_frontend_ready', { route: route.fullPath })
-            for (const pendingCrash of ready.pending_crashes) {
-                const instance = await getInstance(pendingCrash.instance_id).catch(() => null)
-                await minecraftCrashModal.value?.handleWarning({
-                    message: `Instance ${instance?.name || 'Minecraft'} has crashed`,
-                    kind: 'minecraft_crash',
-                    instance_id: pendingCrash.instance_id,
-                    instance_name: instance?.name || 'Minecraft',
-                })
-            }
-            for (const command of ready.pending_commands) await handleCommand(command)
-        } catch (error) {
-            handleError(error)
-        }
-    })()
 })
 
 const accounts = ref<InstanceType<typeof AccountsCard> | null>(null)
 provide('accountsCard', accounts)
 
-command_listener(handleCommand)
+async function connectOpeningCommands() {
+    const unlisten = await command_listener((command: AppCommand) => {
+        void handleCommand(command).catch(handleError)
+    })
+    if (appUnmounted) {
+        unlisten()
+        return
+    }
+    unlistenCommand = unlisten
 
-async function handleCommand(e: AppCommand | null) {
-    if (!e) return
+    // Subscribe before marking this webview ready to receive new commands.
+    const ready = await invoke<{
+        pending_crashes: { instance_id: string; uuid: string }[]
+        pending_commands: AppCommand[]
+    }>('lightweight_mode_frontend_ready', { route: route.fullPath })
+    if (appUnmounted) return
+    for (const pendingCrash of ready.pending_crashes) {
+        const instance = await getInstance(pendingCrash.instance_id).catch(() => null)
+        await minecraftCrashModal.value?.handleWarning({
+            message: `Instance ${instance?.name || 'Minecraft'} has crashed`,
+            kind: 'minecraft_crash',
+            instance_id: pendingCrash.instance_id,
+            instance_name: instance?.name || 'Minecraft',
+        })
+    }
+    for (const command of ready.pending_commands) await handleCommand(command).catch(handleError)
+}
+
+async function handleCommand(e: AppCommand) {
     if (e.event === 'OpenRoute') {
         const target = resolveOpenRoute(e.path ?? '', e.query ?? null)
         if (!target) {
@@ -3761,6 +3788,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
     <OobeHost
         v-if="stateInitialized && oobeVisible"
+        ref="oobeHost"
         :steps="oobe.steps.value"
         @complete="oobe.complete"
         @finish="finishOobe"

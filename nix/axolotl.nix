@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
 {
   inputs,
   callPackage,
@@ -7,6 +10,7 @@
   makeShellWrapper,
   stdenv,
 
+  aws-lc,
   cargo-tauri,
   gradle_9,
   jdk17,
@@ -119,6 +123,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
     wrapGAppsHook4
   ];
   buildInputs = [
+    # The cargo setup hook exports AWS_LC_SYS_USE_SYSTEM=1, so the aws-lc-sys
+    # that rustls pulls in refuses to build its vendored copy.
+    aws-lc
     glib-networking
     libayatana-appindicator
     librsvg

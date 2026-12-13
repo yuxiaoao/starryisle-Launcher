@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Fetch model tests.
 
 use super::super::*;
@@ -46,6 +49,33 @@ fn batch_policy_splits_ten_megabyte_items_with_a_known_hash() {
     .with_integrity(Integrity::default().with_size(10_000_000))
     .with_batch_download_policy();
     assert!(!request.allow_http1_segmented_download);
+}
+
+#[test]
+fn experimental_ranges_require_a_bulk_opt_in_and_verified_large_file() {
+    let file = |size| {
+        DownloadRequest::new("https://example.com/file", ResourceClass::Modpack)
+            .with_integrity(Integrity::sha1("expected").with_size(size))
+    };
+    let mut standalone = file(10_000_000);
+    let mut last_few = standalone.clone().with_experimental_batch(3);
+    let mut small = file(9_999_999).with_experimental_batch(4);
+    let mut unhashed = DownloadRequest::new(
+        "https://example.com/file",
+        ResourceClass::Modpack,
+    )
+    .with_integrity(Integrity::default().with_size(10_000_000))
+    .with_experimental_batch(4);
+    for request in [&mut standalone, &mut last_few, &mut small, &mut unhashed] {
+        request.enable_experimental_ranges(true);
+        assert!(!request.force_multiconnection);
+        assert!(request.allow_segmented_download);
+    }
+    let mut bulk = file(10_000_000).with_experimental_batch(4);
+    bulk.enable_experimental_ranges(false);
+    assert!(!bulk.force_multiconnection);
+    bulk.enable_experimental_ranges(true);
+    assert!(bulk.force_multiconnection);
 }
 
 #[test]

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::Result;
 use crate::api::files::local_instance_icon_path;
 use chrono::NaiveDate;
@@ -42,6 +46,8 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             instance_cancel_backup,
             instance_list_backup_operations,
             instance_list_backups,
+            instance_list_retained_backups,
+            instance_export_retained_backup,
             instance_delete_backup,
             instance_get_backup_restore_preview,
             instance_restore_backup,
@@ -849,9 +855,24 @@ async fn instance_from_metadata(
 
 #[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn instance_remove(instance_id: &str) -> Result<()> {
-    theseus::instance::remove(instance_id).await?;
+pub async fn instance_remove(
+    instance_id: &str,
+    missing_profile_confirmation: Option<String>,
+) -> Result<()> {
+    theseus::instance::remove_confirmed(
+        instance_id,
+        missing_profile_confirmation.as_deref(),
+    )
+    .await?;
     Ok(())
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn instance_preview_removal(
+    instance_id: &str,
+) -> Result<Option<String>> {
+    Ok(theseus::instance::preview_removal(instance_id).await?)
 }
 
 #[tracing::instrument(skip_all, level = "info")]
@@ -953,6 +974,25 @@ pub async fn instance_list_backups(
     instance_id: &str,
 ) -> Result<Vec<theseus::instance::BackupSnapshot>> {
     Ok(theseus::instance::list_backup_snapshots(instance_id).await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn instance_list_retained_backups()
+-> Result<Vec<theseus::instance::BackupSnapshot>> {
+    Ok(theseus::instance::list_retained_backups().await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn instance_export_retained_backup(
+    snapshot_id: &str,
+    destination: std::path::PathBuf,
+) -> Result<theseus::instance::RetainedBackupExport> {
+    Ok(
+        theseus::instance::export_retained_backup(snapshot_id, &destination)
+            .await?,
+    )
 }
 
 #[tracing::instrument(skip_all, level = "info")]

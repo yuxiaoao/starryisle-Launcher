@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { invoke } from '@/helpers/invoke'
@@ -213,6 +216,25 @@ export function listBackupOperations(
 
 export function listBackups(instanceId: string): Promise<BackupSnapshot[]> {
     return invoke('plugin:instance|instance_list_backups', { instanceId })
+}
+
+export interface RetainedBackupExport {
+    path: string
+    skipped_links: number
+}
+
+export function listRetainedBackups(): Promise<BackupSnapshot[]> {
+    return invoke('plugin:instance|instance_list_retained_backups')
+}
+
+export function exportRetainedBackup(
+    snapshotId: string,
+    destination: string,
+): Promise<RetainedBackupExport> {
+    return invoke('plugin:instance|instance_export_retained_backup', {
+        snapshotId,
+        destination,
+    })
 }
 
 export function deleteBackup(snapshotId: string): Promise<void> {

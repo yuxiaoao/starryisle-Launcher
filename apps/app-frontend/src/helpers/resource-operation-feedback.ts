@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { defineMessages, type useVIntl } from '@modrinth/ui'
 
 import type { ResourceOperationPlan } from './resources'
@@ -137,6 +140,11 @@ const details = defineMessages({
         id: 'app.resources.feedback.instanceRecoveryUnavailable.detail',
         defaultMessage:
             'The launcher could not read an installation recovery record. Check that the instance storage is available, then try again.',
+    },
+    instanceRecoveryDeferred: {
+        id: 'app.resources.feedback.instanceRecoveryDeferred.detail',
+        defaultMessage:
+            'Exit the game and try again so the launcher can recover the instance files.',
     },
     instanceMissing: {
         id: 'app.resources.feedback.instanceMissing.detail',
@@ -306,6 +314,10 @@ const summaries = defineMessages({
         id: 'app.resources.feedback.instanceRecoveryUnavailable.summary',
         defaultMessage: 'An installation recovery record is unavailable.',
     },
+    instanceRecoveryDeferred: {
+        id: 'app.resources.feedback.instanceRecoveryDeferred.summary',
+        defaultMessage: 'File recovery is waiting for the game to exit.',
+    },
     instanceMissing: {
         id: 'app.resources.feedback.instanceMissing.summary',
         defaultMessage: 'The instance could not be found.',
@@ -374,6 +386,8 @@ export function resourceFailureKind(error: unknown): ResourceFailureKind | null 
     const text = message(error)
     if (text.includes('INSTANCE_INSTALL_JOB_BUSY')) return 'instanceInstallJob'
     if (text.includes('INSTANCE_INSTALL_JOB_UNAVAILABLE')) return 'instanceRecoveryUnavailable'
+    if (text.includes('File recovery deferred while the instance is running'))
+        return 'instanceRecoveryDeferred'
     if (/cancell?ed|resource request canceled/i.test(text)) return 'canceled'
     if (
         /HTTP status Some\(404\)|HTTP 404|release not found|project not found|unknown (release|project)|release is unavailable/i.test(

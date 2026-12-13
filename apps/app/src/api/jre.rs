@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::Result;
 use std::path::PathBuf;
 use tauri::plugin::TauriPlugin;
@@ -115,7 +119,10 @@ pub async fn jre_get_jre(path: PathBuf) -> Result<JavaVersion> {
 // Tests JRE of a certain version
 #[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn jre_test_jre(path: PathBuf, major_version: u32) -> Result<bool> {
+pub async fn jre_test_jre(
+    path: PathBuf,
+    major_version: Option<u32>,
+) -> Result<bool> {
     Ok(jre::test_jre(path, major_version).await?)
 }
 

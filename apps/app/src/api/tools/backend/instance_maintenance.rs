@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::{LauncherBackend, business_error, jobs};
 use launcher_tools::{BackendContext, Command, ToolError};
 use serde_json::{Value, json};
@@ -278,7 +281,7 @@ pub(super) async fn execute(
             }
             let preview =
                 backend.deletions.take(&context.session_id, preview_id, 0)?;
-            theseus::instance::remove(&preview.instance_id)
+            theseus::instance::remove_confirmed(&preview.instance_id, None)
                 .await
                 .map_err(business_error)?;
             Ok(

@@ -2273,6 +2273,9 @@
   "app.drop.modpack-installing": {
     "message": "正在安装整合包..."
   },
+  "app.drop.modpack-preview-failed": {
+    "message": "无法打开整合包 {name}"
+  },
   "app.drop.nested-unpack-button": {
     "message": "继续分析"
   },
@@ -3536,8 +3539,20 @@
   "app.install.missing-java.open-settings": {
     "message": "前往 Java 设置"
   },
+  "app.install.missing-java.storage-unapproved": {
+    "message": "已找到 Java {version}，但它所在的存储设备需要确认。请在 Java 设置中选择此安装并确认设备。"
+  },
+  "app.install.missing-java.storage-unavailable": {
+    "message": "无法验证 Java {version} 所在的存储设备。请检查磁盘，或在 Java 设置中选择其他安装。"
+  },
   "app.install.missing-java.title": {
     "message": "安装此实例需要 Java {version}"
+  },
+  "app.install.missing-java.unusable": {
+    "message": "配置的 Java 可执行文件已丢失或无法启动。请在 Java 设置中选择可用的 Java {version}。"
+  },
+  "app.install.missing-java.wrong-major": {
+    "message": "配置的 Java 版本不匹配。请在 Java 设置中选择 Java {version}。"
   },
   "app.install.phase.applying-content": {
     "message": "正在应用内容"
@@ -3647,11 +3662,29 @@
   "app.instance.confirm-delete.batch-header": {
     "message": "删除实例"
   },
+  "app.instance.confirm-delete.checking": {
+    "message": "正在检查实例文件夹…"
+  },
   "app.instance.confirm-delete.delete-button": {
     "message": "删除实例"
   },
   "app.instance.confirm-delete.header": {
     "message": "删除实例"
+  },
+  "app.instance.confirm-delete.missing-from-batch": {
+    "message": "文件夹已不存在。将移除启动器中的记录并保留备份。"
+  },
+  "app.instance.confirm-delete.missing-header": {
+    "message": "{count, plural, =1 {实例文件夹已不存在} other {实例文件夹已不存在}}"
+  },
+  "app.instance.confirm-delete.preview-failed": {
+    "message": "无法检查实例文件夹"
+  },
+  "app.instance.confirm-delete.remove-missing-body": {
+    "message": "实例文件夹已不存在。是否从启动器移除{count, plural, =1 {此实例} other {这 # 个实例}}？已有备份会保留。"
+  },
+  "app.instance.confirm-delete.remove-missing-button": {
+    "message": "移除{count, plural, =1 {实例} other { # 个实例}}"
   },
   "app.instance.confirm-delete.symlink-warning": {
     "message": "这是一个链接到“{path}”的共享实例。仅会删除链接，原始文件不会被删除。"
@@ -17694,7 +17727,7 @@
     "message": "强制多连接下载"
   },
   "app.settings.resources.force-multiconnection-description": {
-    "message": "使用更激进的下载逻辑，可能会优化你的下载速度。当你遇到问题时，请考虑开启这个选项。"
+    "message": "批量下载整合包模组或 Minecraft 资源时，为其中的大文件使用额外连接。"
   },
   "app.settings.resources.forced-connection-limit": {
     "message": "实验性连接数上限"
@@ -17703,7 +17736,7 @@
     "message": "自定义"
   },
   "app.settings.resources.forced-connection-limit-description": {
-    "message": "按各文件剩余大小的比例分配连接，默认 72。手动下载额度更低时仍遵守该值。提高上限可能增加网络负载和重试。通常来说，上限越高下载速度越快。如果你认为下载速度不够快，请酌情提升该值。如果起到反作用，请降低该值。"
+    "message": "符合条件的下载共享该连接上限，默认 72。手动下载上限更低时，按手动值执行。"
   },
   "app.settings.resources.ignore-ssl-errors": {
     "message": "忽略 SSL 证书错误"
@@ -17715,7 +17748,7 @@
     "message": "最大并发下载数"
   },
   "app.settings.resources.maximum-downloads-description": {
-    "message": "自动模式会调整连接额度。强制多连接下载使用实验性连接数上限；手动设置更低额度时遵守该值。手动调整会立即生效。"
+    "message": "自动模式会调整连接数上限。手动设置的上限适用于所有下载。"
   },
   "app.settings.resources.maximum-writes": {
     "message": "最大并发写入数"
@@ -18241,9 +18274,6 @@
   },
   "app.settings.storage.scanItems": {
     "message": "已检查 {count, number} 个项目"
-  },
-  "app.settings.storage.scanSections": {
-    "message": "{completed} / {total} 个扫描区域"
   },
   "app.settings.storage.scanning": {
     "message": "正在扫描存储…"
@@ -22277,6 +22307,12 @@
   "settings.backups.repository.description": {
     "message": "存放去重后的实例备份数据及其独立索引数据库。"
   },
+  "settings.backups.repository.export": {
+    "message": "导出文件"
+  },
+  "settings.backups.repository.exported": {
+    "message": "已导出备份文件"
+  },
   "settings.backups.repository.location": {
     "message": "位置"
   },
@@ -22288,6 +22324,15 @@
   },
   "settings.backups.repository.moving-progress": {
     "message": "正在移动备份仓库：已处理 {processed}，共 {total}"
+  },
+  "settings.backups.repository.open-export": {
+    "message": "打开导出文件夹"
+  },
+  "settings.backups.repository.retained": {
+    "message": "已移除实例的备份"
+  },
+  "settings.backups.repository.skipped-links": {
+    "message": "已跳过 {count} 个符号链接。"
   },
   "settings.backups.repository.title": {
     "message": "备份文件仓库"

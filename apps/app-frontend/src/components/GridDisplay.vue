@@ -1,3 +1,7 @@
+<!-- SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors -->
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 <script setup lang="ts">
 import { DragDropProvider, type DragEndEvent } from '@dnd-kit/vue'
 import {
@@ -577,9 +581,10 @@ const sortDirectionLabel = computed(() => {
     return formatMessage(isSortAscending.value ? labels.asc : labels.desc)
 })
 
-async function deleteInstance() {
+async function deleteInstance(missingProfiles: ReadonlyMap<string, string>) {
     if (currentDeleteInstance.value) {
-        await remove(currentDeleteInstance.value.id)
+        const id = currentDeleteInstance.value.id
+        await remove(id, missingProfiles.get(id))
     }
 }
 
@@ -914,7 +919,7 @@ function showBatchDeleteConfirmation() {
     if (batchDeleteTargets.value.length > 0) batchDeleteConfirmModal.value?.show()
 }
 
-async function batchDeleteInstances() {
+async function batchDeleteInstances(missingProfiles: ReadonlyMap<string, string>) {
     if (busy.value) return
     const targets = [...batchDeleteTargets.value]
     deletingInstances.value = true
@@ -923,7 +928,7 @@ async function batchDeleteInstances() {
         const errors: unknown[] = []
         for (const target of targets) {
             try {
-                await remove(target.id)
+                await remove(target.id, missingProfiles.get(target.id))
                 selectedInstanceIds.value.delete(target.id)
             } catch (error) {
                 failed.push(target)

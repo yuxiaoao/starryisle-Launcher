@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::{business_error, page, serialize};
 use launcher_tools::{Command, ToolError};
 use serde_json::{Value, json};
@@ -98,7 +101,7 @@ pub(super) async fn execute(command: Command) -> Result<Value, ToolError> {
             let valid = tokio::task::spawn_blocking(move || {
                 runtime.block_on(theseus::jre::test_jre(
                     path.into(),
-                    major_version,
+                    Some(major_version),
                 ))
             })
             .await

@@ -1,9 +1,13 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::install::InstallProgressReporter;
 use crate::util::download::constants::{
     BULK_SEGMENTED_DOWNLOAD_THRESHOLD, FETCH_ALIYUN, FETCH_ALTERNATE,
     FETCH_BMCLAPI, FETCH_MCIM, FETCH_OFFICIAL,
     LARGE_FILE_RANGE_CONNECTION_FLOOR, MAX_SEGMENT_CONCURRENCY,
-    MIN_PARALLEL_RANGES, MIN_SEGMENT_SIZE,
+    MIN_EXPERIMENTAL_BATCH_FILES, MIN_PARALLEL_RANGES, MIN_SEGMENT_SIZE,
 };
 use parking_lot::Mutex;
 #[cfg(test)]
@@ -155,8 +159,9 @@ pub struct DownloadRequest {
     /// Batch policy enables this for large items with a known integrity hash.
     pub(crate) allow_http1_segmented_download: bool,
     pub(crate) batch_download: bool,
+    experimental_batch: bool,
     pub(crate) prefer_http1: bool,
-    /// Explicit opt-in: retain independent connections across retry rounds.
+    /// Aggressive Range allocation for an eligible experimental batch file.
     pub(crate) force_multiconnection: bool,
     pub(crate) forced_allocation: Option<Arc<super::weighted::ForcedDownload>>,
     /// Minimum independent Range connections, bounded by data and resource limits.
@@ -194,6 +199,7 @@ impl DownloadRequest {
             allow_segmented_download: true,
             allow_http1_segmented_download: true,
             batch_download: false,
+            experimental_batch: false,
             prefer_http1: false,
             force_multiconnection: false,
             forced_allocation: None,
@@ -238,6 +244,29 @@ impl DownloadRequest {
                 .size
                 .is_some_and(|size| size >= BULK_SEGMENTED_DOWNLOAD_THRESHOLD);
         self
+    }
+
+    pub(crate) fn with_experimental_batch(
+        mut self,
+        remaining_files: usize,
+    ) -> Self {
+        self.experimental_batch =
+            remaining_files >= MIN_EXPERIMENTAL_BATCH_FILES;
+        self
+    }
+
+    pub(crate) fn enable_experimental_ranges(&mut self, enabled: bool) {
+        if enabled
+            && self.experimental_batch
+            && self.allow_segmented_download
+            && self.integrity.supports_resume()
+            && self
+                .integrity
+                .size
+                .is_some_and(|size| size >= BULK_SEGMENTED_DOWNLOAD_THRESHOLD)
+        {
+            self.force_multiconnection = true;
+        }
     }
 
     pub(crate) fn with_range_connection_floor(mut self, floor: usize) -> Self {

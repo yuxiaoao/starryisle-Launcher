@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The records the launcher keeps between runs.
 //!
 //! Callers name a collection and the fields they look a record up by; which
@@ -13,6 +16,7 @@
 //! - `atom_` runs the same verb inside an atomic unit, so a group of writes
 //!   lands together or not at all.
 
+pub(crate) mod backup_repository;
 pub(crate) mod cache;
 pub(crate) mod compatibility;
 pub(crate) mod configuration;
@@ -55,6 +59,7 @@ pub(crate) mod lock_diagnostics;
 pub(crate) mod maintenance;
 pub(crate) mod minecraft_device_tokens;
 pub(crate) mod minecraft_users;
+pub(crate) mod modrinth_import;
 #[cfg(test)]
 pub(crate) mod modrinth_users;
 pub(crate) mod official_login_proof;

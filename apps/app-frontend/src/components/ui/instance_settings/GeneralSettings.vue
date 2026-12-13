@@ -1,3 +1,7 @@
+<!-- SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors -->
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 <script setup lang="ts">
 import {
     CopyIcon,
@@ -275,7 +279,7 @@ async function setGameDirMode(mode: GameDirMode) {
 }
 
 const removing = ref(false)
-async function removeInstance() {
+async function removeInstance(missingProfiles: ReadonlyMap<string, string>) {
     if (removing.value) return
     removing.value = true
     const path = instance.value.id
@@ -286,8 +290,7 @@ async function removeInstance() {
     })
 
     try {
-        await saveName()
-        await remove(path)
+        await remove(path, missingProfiles.get(path))
         await router.push({ path: '/' })
     } finally {
         removing.value = false

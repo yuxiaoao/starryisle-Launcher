@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! CurseForge modpack tests.
 
 use super::fixtures::{
@@ -227,6 +230,7 @@ async fn modpack_manifest_imports_world_archives_and_preserves_existing_saves_on
             None,
             None,
             Some((project.clone(), file.clone())),
+            0,
         ),
     )
     .await

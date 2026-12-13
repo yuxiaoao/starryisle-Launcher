@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 /**
  * All theseus API calls return serialized values (both return values and errors);
  * So, for example, addDefaultInstance creates a blank instance object, where the Rust struct is serialized,
@@ -25,21 +29,6 @@ export interface LoadingBar {
     current?: number
     total?: number
     bar_type?: LoadingBarType
-}
-
-export type OpeningCommandEvent =
-    | 'RunMRPack'
-    | 'OpenSchematic'
-    | 'InstallServer'
-    | 'InstallVersion'
-    | 'InstallMod'
-    | 'InstallModpack'
-    | string
-
-export interface OpeningCommand {
-    event: OpeningCommandEvent
-    id?: string
-    path?: string
 }
 
 export interface DirectoryMoveWarning {
@@ -79,12 +68,4 @@ export async function set_discord_activity(activity: string) {
 // Gets active progress bars
 export async function progress_bars_list() {
     return await invoke<Record<string, LoadingBar>>('plugin:utils|progress_bars_list')
-}
-
-// Get opening command
-// For example, if a user clicks on an .mrpack to open the app.
-// This should be called once and only when the app is done booting up and ready to receive a command
-// Returns a Command struct- see events.js
-export async function get_opening_command() {
-    return await invoke<OpeningCommand | null>('plugin:utils|get_opening_command')
 }

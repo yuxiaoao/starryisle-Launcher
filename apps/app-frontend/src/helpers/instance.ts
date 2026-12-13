@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 /**
  * All theseus API calls return serialized values (both return values and errors);
  * So, for example, addDefaultInstance creates a blank instance object, where the Rust struct is serialized,
@@ -57,8 +61,15 @@ export async function dismiss_post_upgrade_notice(instanceId: string): Promise<v
     await invoke('plugin:instance|instance_dismiss_post_upgrade_notice', { instanceId })
 }
 
-export async function remove(instanceId: string): Promise<void> {
-    await invoke('plugin:instance|instance_remove', { instanceId })
+export async function previewInstanceRemoval(instanceId: string): Promise<string | null> {
+    return await invoke('plugin:instance|instance_preview_removal', { instanceId })
+}
+
+export async function remove(
+    instanceId: string,
+    missingProfileConfirmation?: string,
+): Promise<void> {
+    await invoke('plugin:instance|instance_remove', { instanceId, missingProfileConfirmation })
     removeInstanceCache(instanceId)
     clearPinnedContentViewPreferences(instanceId)
 }

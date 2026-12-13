@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 pub(crate) mod dependencies;
 pub(crate) mod local;
 
@@ -530,7 +533,10 @@ where
             tx_diagnostics.complete("committed");
             if let Err(error) = crate::event::emit::emit_instance(
                 &instance_id,
-                crate::event::InstancePayloadType::ContentChanged { revision },
+                crate::event::InstancePayloadType::ContentChanged {
+                    revision,
+                    toggle_only: false,
+                },
             )
             .await
             {
