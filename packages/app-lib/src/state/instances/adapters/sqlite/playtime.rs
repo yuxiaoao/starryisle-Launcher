@@ -231,6 +231,17 @@ pub(crate) async fn get_total_seconds(pool: &SqlitePool) -> crate::Result<i64> {
     Ok(total.unwrap_or(0))
 }
 
+/// Total number of recorded launches across every instance.
+pub(crate) async fn get_total_launches(pool: &SqlitePool) -> crate::Result<i64> {
+    let pool = records_pool(pool).await?;
+    let total = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT COALESCE(SUM(session_count), 0) FROM instance_daily_playtime",
+    )
+    .fetch_one(&pool)
+    .await?;
+    Ok(total.unwrap_or(0))
+}
+
 /// Total seconds per instance, largest first.
 pub(crate) async fn get_instance_totals(
     pool: &SqlitePool,
