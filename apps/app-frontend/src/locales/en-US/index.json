@@ -19199,6 +19199,9 @@
   "app.stats.close": {
     "message": "Close"
   },
+  "app.stats.launches": {
+    "message": "Launches"
+  },
   "app.symlink-warning.delete.body": {
     "message": "Deleting this instance removes only the launcher entry. The original files at \"{path}\" will remain."
   },
