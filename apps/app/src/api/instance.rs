@@ -31,6 +31,7 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("instance")
         .invoke_handler(tauri::generate_handler![
             instance_remove,
+            instance_preview_removal,
             instance_list_worlds,
             instance_world_advancements,
             instance_advancement_catalog,
