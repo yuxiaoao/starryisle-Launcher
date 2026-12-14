@@ -53,6 +53,17 @@ pub struct StatsOverview {
     pub years: Vec<i32>,
 }
 
+/// Numeric parts of a game version, so `1.26.3` sorts after `1.20.1`.
+fn version_parts(version: &str) -> Vec<u64> {
+    version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
 /// Counts screenshots in the instance folder, including screenshots filed into
 /// subfolders such as `2026-11/`.
 fn count_screenshots(root: &std::path::Path) -> u64 {
@@ -253,10 +264,10 @@ pub async fn overview(
     // "23 / 122" means the same thing whatever mix of versions is installed. The
     // union of all catalogues grew with every extra version and read as a total
     // nobody could ever reach.
-    let mut common: Option<std::collections::HashSet<String>> = None;
-    // Versions differ enough that their intersection can be empty (a pack on a
-    // different version shares no advancement ids with the others). An empty
-    // denominator would also empty the timeline, so the union is the fallback.
+    // The total counts the achievements of the newest game version among the
+    // installed instances, so a mix of older versions cannot inflate it. When
+    // no catalogue is readable the union of everything seen is the fallback.
+    let mut newest: Option<(Vec<u64>, std::collections::HashSet<String>)> = None;
     let mut all_ids: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     // First unlock per achievement, taken across every instance, world and player.
@@ -281,22 +292,21 @@ pub async fn overview(
                 (entry.title.clone(), entry.icon_path.clone())
             });
         }
-        if catalog.is_empty() {
-            // A version without a readable catalogue must not empty the intersection.
-            continue;
-        }
         let ids: std::collections::HashSet<String> =
             catalog.iter().map(|entry| entry.id.clone()).collect();
         all_ids.extend(ids.iter().cloned());
-        common = Some(match common {
-            None => ids,
-            Some(previous) => previous.intersection(&ids).cloned().collect(),
-        });
+        if ids.is_empty() {
+            continue;
+        }
+        let version = version_parts(&meta.applied_content_set.game_version);
+        if newest.as_ref().is_none_or(|(seen, _)| version > *seen) {
+            newest = Some((version, ids));
+        }
     }
 
-    let known_ids = match common {
-        Some(shared) if !shared.is_empty() => shared,
-        _ => all_ids,
+    let known_ids = match newest {
+        Some((_, ids)) => ids,
+        None => all_ids,
     };
 
     for meta in &instance_list {
@@ -315,9 +325,6 @@ pub async fn overview(
                 continue;
             };
             for entry in completed {
-                if !known_ids.contains(&entry.id) {
-                    continue;
-                }
                 let replace = match first_unlocks.get(&entry.id) {
                     Some((_, recorded, _)) => {
                         match (recorded, entry.completed_at) {
