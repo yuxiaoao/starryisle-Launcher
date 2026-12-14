@@ -267,7 +267,8 @@ pub async fn overview(
     // The total counts the achievements of the newest game version among the
     // installed instances, so a mix of older versions cannot inflate it. When
     // no catalogue is readable the union of everything seen is the fallback.
-    let mut newest: Option<(Vec<u64>, std::collections::HashSet<String>)> = None;
+    let mut newest: Option<(Vec<u64>, std::collections::HashSet<String>)> =
+        None;
     let mut all_ids: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     // First unlock per achievement, taken across every instance, world and player.
