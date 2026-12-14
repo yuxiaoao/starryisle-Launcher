@@ -254,6 +254,11 @@ pub async fn overview(
     // union of all catalogues grew with every extra version and read as a total
     // nobody could ever reach.
     let mut common: Option<std::collections::HashSet<String>> = None;
+    // Versions differ enough that their intersection can be empty (a pack on a
+    // different version shares no advancement ids with the others). An empty
+    // denominator would also empty the timeline, so the union is the fallback.
+    let mut all_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     // First unlock per achievement, taken across every instance, world and player.
     let mut first_unlocks: HashMap<String, (String, Option<i64>, String)> =
         HashMap::new();
@@ -282,13 +287,17 @@ pub async fn overview(
         }
         let ids: std::collections::HashSet<String> =
             catalog.iter().map(|entry| entry.id.clone()).collect();
+        all_ids.extend(ids.iter().cloned());
         common = Some(match common {
             None => ids,
             Some(previous) => previous.intersection(&ids).cloned().collect(),
         });
     }
 
-    let known_ids = common.unwrap_or_default();
+    let known_ids = match common {
+        Some(shared) if !shared.is_empty() => shared,
+        _ => all_ids,
+    };
 
     for meta in &instance_list {
         let id = meta.instance.id.clone();
