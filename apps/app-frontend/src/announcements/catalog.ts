@@ -52,8 +52,9 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
             fixed: [
                 {
                     'en-US':
-                        'Recipe entries are no longer counted as achievements, so the total reflects real advancements.',
-                    'zh-CN': '不再把配方条目计入成就，成就总数恢复为真实成就数。',
+                        'The achievement total counts what your installed versions share, and everything when they share nothing; it no longer shows 0 / 0.',
+                    'zh-CN':
+                        '成就总数统计已安装版本共有的成就，没有共有成就时统计全部，不再出现 0 / 0。',
                 },
                 {
                     'en-US':
@@ -62,9 +63,8 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
                 },
                 {
                     'en-US':
-                        'Synced upstream 1.11.4: CurseForge update ordering, content review while playing, download fallbacks and Java runtime checks.',
-                    'zh-CN':
-                        '同步上游 1.11.4：CurseForge 更新顺序、游戏运行时可评审内容、下载回退与 Java 运行时校验等修复。',
+                        'Synced upstream through 1.11.5, including redirected Modrinth fonts and the LogShare layout in short windows.',
+                    'zh-CN': '同步上游至 1.11.5，含 Modrinth 字体重定向与矮窗口下的 LogShare 布局修复。',
                 },
             ],
         },
