@@ -19191,7 +19191,7 @@
     "message": "Instance"
   },
   "app.stats.achievement-total-hint": {
-    "message": "The total counts the achievements every installed version offers."
+    "message": "The total counts the achievements your installed versions share, or all of them when none are shared."
   },
   "app.stats.achievement-unlocked-at": {
     "message": "Unlocked"
