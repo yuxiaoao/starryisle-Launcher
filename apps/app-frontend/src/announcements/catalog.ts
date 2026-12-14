@@ -52,9 +52,9 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
             fixed: [
                 {
                     'en-US':
-                        'The achievement total counts what your installed versions share, and everything when they share nothing; it no longer shows 0 / 0.',
+                        'The achievement total now follows the newest installed game version, and unlocks count by each first completion instead of showing 0 / 0.',
                     'zh-CN':
-                        '成就总数统计已安装版本共有的成就，没有共有成就时统计全部，不再出现 0 / 0。',
+                        '成就总数按已安装实例中最新的游戏版本统计，解锁按每个成就的首次完成记录计入，不再出现 0 / 0。',
                 },
                 {
                     'en-US':
