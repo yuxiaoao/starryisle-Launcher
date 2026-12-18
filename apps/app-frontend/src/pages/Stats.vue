@@ -79,7 +79,10 @@ let iconPollAttempts = 0
 async function load(force = false) {
     const sequence = ++loadSequence
     if (force) iconPollAttempts = 0
-    loading.value = true
+    // Background icon polls call load() again; toggling loading would swap the
+    // whole page for the loading text every few seconds. Only the first load,
+    // when nothing is on screen yet, shows it.
+    if (!data.value) loading.value = true
     error.value = null
     try {
         const result = await getStatsOverview(year.value, force)
