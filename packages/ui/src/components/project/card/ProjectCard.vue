@@ -7,6 +7,7 @@
         <template v-if="link" #clickable>
             <AutoLink
                 :to="link"
+                :aria-label="title"
                 class="rounded-xl no-outline no-click-animation custom-focus-indicator"
                 @mouseenter="$emit('mouseenter')"
                 @mouseleave="$emit('mouseleave')"
@@ -24,6 +25,7 @@
                 loading="lazy"
                 decoding="async"
                 :src="iconUrl"
+                :fit="iconFit"
                 size="48px"
                 class="ease-brightness"
                 no-shadow
@@ -95,6 +97,7 @@
                 class="project-card--compact__date gap-1 text-[13px] [&>svg]:size-4"
                 :type="autoDisplayDate"
                 :date="date"
+                :relative-label="relativeDateLabel"
             />
             <div
                 v-if="!!$slots.actions"
@@ -125,6 +128,7 @@
                         loading="lazy"
                         decoding="async"
                         :src="iconUrl"
+                        :fit="iconFit"
                         size="96px"
                         class="project-card__icon ease-brightness"
                         no-shadow
@@ -212,6 +216,7 @@
                                 v-if="date && autoDisplayDate"
                                 :type="autoDisplayDate"
                                 :date="date"
+                                :relative-label="relativeDateLabel"
                             />
                         </div>
                     </div>
@@ -235,6 +240,7 @@
                 loading="lazy"
                 decoding="async"
                 :src="iconUrl"
+                :fit="iconFit"
                 size="100px"
                 class="project-card__icon grid-project-card-list__icon ease-brightness"
                 no-shadow
@@ -273,6 +279,7 @@
                     v-if="date && autoDisplayDate"
                     :type="autoDisplayDate"
                     :date="date"
+                    :relative-label="relativeDateLabel"
                 />
             </div>
             <div class="mt-auto flex items-center gap-3 grid-project-card-list__tags">
@@ -366,6 +373,7 @@ const props = defineProps<{
     layout: 'list' | 'compact' | 'grid'
     link?: string | RouteLocationRaw | (() => void)
     iconUrl?: string
+    iconFit?: 'contain' | 'cover'
     title: string
     author?: {
         name: string
@@ -379,6 +387,7 @@ const props = defineProps<{
     downloads?: number
     dateUpdated?: string
     datePublished?: string
+    relativeDateLabel?: string
     displayedDate?:
         | 'updated'
         | 'published'

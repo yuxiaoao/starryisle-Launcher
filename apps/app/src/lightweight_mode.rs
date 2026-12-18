@@ -186,10 +186,11 @@ impl LightweightMode {
         let was_frontend_ready = state.frontend_ready;
         state.active = true;
         state.frontend_ready = false;
+        drop(state);
+        // Page-load and tray callbacks also need the state mutex on the UI thread.
         if let Some(theseus_state) = theseus::State::get_if_initialized() {
             theseus_state.pause_background_services();
         }
-        drop(state);
         if let Err(error) = destroy_main_window(app) {
             if let Ok(mut state) = self.0.lock() {
                 state.active = false;
@@ -200,7 +201,7 @@ impl LightweightMode {
             }
             return Err(error);
         }
-        schedule_lightweight_maintenance(idle);
+        schedule_lightweight_maintenance(app.clone(), idle);
         schedule_tray_menu_update(app, TrayChange::Presentation);
         Ok(())
     }
@@ -224,12 +225,17 @@ impl LightweightMode {
         create_main_window(app, &route)?;
         if let Ok(mut state) = self.0.lock() {
             state.active = false;
-            if let Some(theseus_state) = theseus::State::get_if_initialized() {
-                theseus_state.resume_background_services();
-            }
+        }
+        if let Some(theseus_state) = theseus::State::get_if_initialized() {
+            theseus_state.resume_background_services();
         }
         schedule_tray_menu_update(app, TrayChange::Presentation);
         Ok(())
+    }
+
+    fn maintenance_guard(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let guard = self.1.try_lock().ok()?;
+        self.is_active().then_some(guard)
     }
 
     fn is_active(&self) -> bool {
@@ -392,7 +398,7 @@ pub fn opened_url_command(url: tauri::Url) -> Option<String> {
 /// Runs the post-enter maintenance work off the caller's thread: stop idle
 /// multiplayer tunnels, then trim the launcher's working set once the
 /// destroyed webview's processes had a moment to exit.
-fn schedule_lightweight_maintenance(idle: bool) {
+fn schedule_lightweight_maintenance(app: AppHandle, idle: bool) {
     tauri::async_runtime::spawn(async move {
         if idle && let Err(error) = theseus::multiplayer::stop().await {
             tracing::debug!(
@@ -400,6 +406,15 @@ fn schedule_lightweight_maintenance(idle: bool) {
             );
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        // A restore may already have started during the grace period. Never
+        // page out a live or rebuilding WebView, even on a rapid tray click.
+        let mode = app.state::<LightweightMode>();
+        let Some(_guard) = mode.maintenance_guard() else {
+            return;
+        };
+        if app.get_window(MAIN_WINDOW_LABEL).is_some() {
+            return;
+        }
         if let Some((before, after)) =
             theseus::memory::trim_launcher_working_set().await
         {
@@ -440,6 +455,11 @@ static MAXIMIZE_WINDOW_HANDLE: AtomicIsize = AtomicIsize::new(0);
 #[cfg(target_os = "windows")]
 static MAXIMIZE_WINDOW_ENUMERATION: Mutex<()> = Mutex::new(());
 
+#[cfg(any(target_os = "windows", test))]
+fn is_game_window_class(class_name: &str) -> bool {
+    matches!(class_name, "GLFW30" | "LWJGL" | "SunAwtFrame" | "SDL_app")
+}
+
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn maximize_if_owned_by_process(
     hwnd: windows::Win32::Foundation::HWND,
@@ -455,7 +475,7 @@ unsafe extern "system" fn maximize_if_owned_by_process(
     let class_name_length = unsafe { GetClassNameW(hwnd, &mut class_name) };
     let class_name =
         String::from_utf16_lossy(&class_name[..class_name_length as usize]);
-    if !matches!(class_name.as_str(), "GLFW30" | "LWJGL" | "SunAwtFrame") {
+    if !is_game_window_class(&class_name) {
         return BOOL(1);
     }
 
@@ -875,6 +895,29 @@ mod tests {
     use super::{LightweightMode, keep_running_on_exit, opened_url_command};
 
     const WORLD_SHORTCUT: &str = "axolotl://launch?instance_id=local%3Aexample&server=example.org%3A25565";
+
+    #[test]
+    fn game_window_classes_cover_legacy_and_sdl_clients() {
+        for name in ["GLFW30", "LWJGL", "SunAwtFrame", "SDL_app"] {
+            assert!(super::is_game_window_class(name));
+        }
+        assert!(!super::is_game_window_class("SDL_helper"));
+    }
+
+    #[test]
+    fn delayed_trim_skips_a_restored_or_transitioning_webview() {
+        let mode = LightweightMode::default();
+        assert!(mode.maintenance_guard().is_none());
+        mode.0.lock().unwrap().active = true;
+        let transition = mode.1.try_lock().unwrap();
+        assert!(mode.maintenance_guard().is_none());
+        drop(transition);
+        let maintenance = mode.maintenance_guard().unwrap();
+        assert!(mode.1.try_lock().is_err());
+        drop(maintenance);
+        mode.0.lock().unwrap().active = false;
+        assert!(mode.maintenance_guard().is_none());
+    }
 
     #[test]
     fn restoring_the_frontend_does_not_replay_the_startup_shortcut() {

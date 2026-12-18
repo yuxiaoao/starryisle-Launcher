@@ -1490,6 +1490,7 @@
                 screen: boot.uninstall ? 'uninstall' : 'welcome',
                 progress: 4,
                 failed: false,
+                cleanupFailed: false,
                 launchFailed: false,
                 launchAfter: !boot.uninstall,
             }
@@ -1587,7 +1588,7 @@
                             ? t.uninstalling
                             : t.install
                     if (boot.uninstall && state.failed) {
-                        secondary.textContent = t.close
+                        secondary.textContent = state.cleanupFailed ? t.keepRemainingData : t.close
                         secondary.classList.remove('hidden')
                     }
                     icon.classList.toggle('hidden', !state.failed)
@@ -1613,6 +1614,7 @@
                 $('#install-error').classList.remove('visible')
                 $('#launch-error').classList.remove('visible')
                 state.failed = false
+                state.cleanupFailed = false
                 state.launchFailed = false
                 if (boot.uninstall) {
                     window.axolotlInstaller.receive({ type: 'installStarted' })
@@ -1692,9 +1694,13 @@
                     install()
                 else if (state.screen === 'complete') post({ command: 'finish', launch: state.launchAfter })
             })
-            $('#secondary-action').addEventListener('click', () =>
-                boot.uninstall ? post({ command: 'close' }) : setScreen('welcome'),
-            )
+            $('#secondary-action').addEventListener('click', () => {
+                if (state.cleanupFailed) {
+                    $('#delete-app-data').checked = false
+                    install()
+                } else if (boot.uninstall) post({ command: 'close' })
+                else setScreen('welcome')
+            })
 
             window.axolotlInstaller = {
                 receive(message) {
@@ -1730,9 +1736,16 @@
                         setScreen('complete')
                     } else if (message.type === 'installFailed') {
                         state.failed = true
+                        state.cleanupFailed =
+                            boot.uninstall && message.exitCode === 3 && $('#delete-app-data').checked
                         const suffix = message.exitCode == null ? '' : ` (${message.exitCode})`
+                        const detail = state.cleanupFailed
+                            ? t.cleanupFailedDetail
+                            : boot.uninstall
+                              ? t.uninstallFailedDetail
+                              : t.installFailedDetail
                         $('#install-error').textContent =
-                            `${boot.uninstall ? t.uninstallFailed : t.installFailed}${suffix}. ${boot.uninstall ? t.uninstallFailedDetail : t.installFailedDetail}${boot.uninstall && message.message ? ` ${message.message}` : ''}`
+                            `${boot.uninstall ? t.uninstallFailed : t.installFailed}${suffix}. ${detail}${boot.uninstall && message.message ? ` ${message.message}` : ''}`
                         $('#install-error').classList.add('visible')
                         $('#progress-title').textContent = boot.uninstall ? t.uninstallFailed : t.installFailed
                         $('#progress-detail').textContent = t.retry
