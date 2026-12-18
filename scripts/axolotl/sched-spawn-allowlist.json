@@ -1081,25 +1081,32 @@
     {
       "file": "packages/app-lib/src/api/instance/advancements.rs",
       "form": "spawn_blocking",
-      "count": 4,
+      "count": 5,
       "reason": "Fork feature: blocking zip/IO moved off the async runtime; user-triggered with a bounded input set.",
       "sites": [
         "list_worlds: tokio::task::spawn_blocking(move || -> crate::Result<Vec<WorldSummary>> {",
         "version_jar: tokio::task::spawn_blocking(move || -> crate::Result<Option<PathBuf>> {",
         "world_advancements: tokio::task::spawn_blocking(move || -> crate::Result<WorldAdvancements> {",
-        "world_completed_all_players: tokio::task::spawn_blocking("
+        "world_completed_all_players: tokio::task::spawn_blocking(",
+        "world_datapack_advancements: tokio::task::spawn_blocking(move || scan_datapacks(&world_dir, &wanted))"
       ]
     },
     {
       "file": "packages/app-lib/src/api/instance/advancements.rs",
       "form": "std::fs",
-      "count": 9,
+      "count": 15,
       "reason": "Fork feature: the user picks the file and the call does bounded work on that one path, with no scheduler lock held across it.",
       "sites": [
+        "<module>: archive: &mut zip::ZipArchive<std::fs::File>,",
         "last_played_from_level: let file = std::fs::File::open(world_dir.join(\"level.dat\")).ok()?;",
         "list_worlds: let entries = match std::fs::read_dir(&dir) {",
         "player_ids: let Ok(entries) = std::fs::read_dir(dir) else {",
         "player_names: std::fs::read_to_string(instance_root.join(\"usercache.json\"))",
+        "read_datapack_lang_dir: let Ok(text) = std::fs::read_to_string(&path) else {",
+        "scan_datapack_files: let Ok(entries) = std::fs::read_dir(dir) else {",
+        "scan_datapack_files: let Ok(text) = std::fs::read_to_string(&path) else {",
+        "scan_datapack_zip: let Ok(file) = std::fs::File::open(path) else {",
+        "scan_datapacks: let Ok(entries) = std::fs::read_dir(world_dir.join(\"datapacks\")) else {",
         "version_jar: let Ok(entries) = std::fs::read_dir(&versions) else {",
         "version_jar: let Ok(files) = std::fs::read_dir(&dir) else {",
         "version_jar: std::fs::read_to_string(root.join(\"axolotl_config.json\"))",
@@ -1754,10 +1761,14 @@
     {
       "file": "packages/app-lib/src/api/stats.rs",
       "form": "std::fs",
-      "count": 4,
+      "count": 8,
       "reason": "Fork feature: the user picks the file and the call does bounded work on that one path, with no scheduler lock held across it.",
       "sites": [
+        "load_history: let Ok(text) = std::fs::read_to_string(path) else {",
         "modified_stamp: std::fs::metadata(path)",
+        "save_history: std::fs::create_dir_all(parent)?;",
+        "save_history: std::fs::rename(&temporary, path)?;",
+        "save_history: std::fs::write(&temporary, json)?;",
         "saves_stamp: let Ok(entries) = std::fs::read_dir(&saves) else {",
         "screenshots_stamp: let Ok(entries) = std::fs::read_dir(&shots) else {",
         "walk: let Ok(entries) = std::fs::read_dir(dir) else {"
