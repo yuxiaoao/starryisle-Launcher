@@ -473,7 +473,8 @@ fn scan_datapacks(
         let path = entry.path();
         if path.is_dir() {
             scan_datapack_files(&path, &path, wanted, &mut found);
-        } else if path.extension().and_then(|value| value.to_str()) == Some("zip")
+        } else if path.extension().and_then(|value| value.to_str())
+            == Some("zip")
         {
             scan_datapack_zip(&path, wanted, &mut found);
         }
@@ -607,10 +608,9 @@ fn read_datapack_lang_dir(
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        if let Ok(map) =
-            serde_json::from_str::<std::collections::HashMap<String, String>>(
-                &text,
-            )
+        if let Ok(map) = serde_json::from_str::<
+            std::collections::HashMap<String, String>,
+        >(&text)
         {
             merged.extend(map);
         }
@@ -632,10 +632,9 @@ fn read_datapack_lang_zip(
         if entry.read_to_string(&mut text).is_err() {
             continue;
         }
-        if let Ok(map) =
-            serde_json::from_str::<std::collections::HashMap<String, String>>(
-                &text,
-            )
+        if let Ok(map) = serde_json::from_str::<
+            std::collections::HashMap<String, String>,
+        >(&text)
         {
             merged.extend(map);
         }
@@ -655,7 +654,8 @@ fn datapack_title(
     if let Some(text) = object.get("text").and_then(|inner| inner.as_str()) {
         return Some(text.to_string());
     }
-    if let Some(key) = object.get("translate").and_then(|inner| inner.as_str()) {
+    if let Some(key) = object.get("translate").and_then(|inner| inner.as_str())
+    {
         return Some(lang.get(key).cloned().unwrap_or_else(|| key.to_string()));
     }
     None
