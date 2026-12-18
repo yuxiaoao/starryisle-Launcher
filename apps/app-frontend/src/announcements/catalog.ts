@@ -30,6 +30,37 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
     {
+        id: 'launcher-1.1.1',
+        version: '1.1.1',
+        publishedAt: '2026-12-19',
+        title: {
+            'en-US': 'StarryIsle Launcher 1.1.1',
+            'zh-CN': 'StarryIsle Launcher 1.1.1',
+        },
+        changes: {
+            added: [
+                {
+                    'en-US': 'An easter egg on the Discover page.',
+                    'zh-CN': '「发现」页新增彩蛋。',
+                },
+            ],
+            fixed: [
+                {
+                    'en-US':
+                        'The achievement total now follows the newest installed game version, and unlocks count by each first completion.',
+                    'zh-CN': '成就总数按已安装实例中最新的游戏版本统计，解锁按每个成就的首次完成记录计入。',
+                },
+                {
+                    'en-US':
+                        'Synced upstream 1.11.6: stalled download retries, CurseForge redirects, Windows GPU and uninstall fixes, and the calendar outline.',
+                    'zh-CN':
+                        '同步上游 1.11.6：下载重试、CurseForge 重定向、Windows GPU 与卸载修复、日历描边等。',
+                },
+            ],
+        },
+    },
+
+    {
         id: 'launcher-1.1.0',
         version: '1.1.0',
         publishedAt: '2026-12-13',
