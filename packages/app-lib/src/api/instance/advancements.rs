@@ -7,6 +7,7 @@
 use super::paths::get_full_path;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::State;
@@ -437,4 +438,225 @@ pub async fn version_jar(
         Ok(matched.or_else(|| newest.map(|(_, path)| path)))
     })
     .await?
+}
+
+/// Titles for advancements defined by a world's datapacks: a map's own
+/// achievements are not part of the game jar and have no catalogue entry.
+pub async fn world_datapack_advancements(
+    instance_id: &str,
+    world: &str,
+    wanted: &[String],
+) -> std::collections::HashMap<String, (String, Option<String>)> {
+    let wanted: std::collections::HashSet<String> =
+        wanted.iter().cloned().collect();
+    if wanted.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let Ok(saves) = saves_dir(instance_id).await else {
+        return std::collections::HashMap::new();
+    };
+    let world_dir = saves.join(world);
+    tokio::task::spawn_blocking(move || scan_datapacks(&world_dir, &wanted))
+        .await
+        .unwrap_or_default()
+}
+
+fn scan_datapacks(
+    world_dir: &Path,
+    wanted: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, (String, Option<String>)> {
+    let mut found = std::collections::HashMap::new();
+    let Ok(entries) = std::fs::read_dir(world_dir.join("datapacks")) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            scan_datapack_files(&path, &path, wanted, &mut found);
+        } else if path.extension().and_then(|value| value.to_str()) == Some("zip")
+        {
+            scan_datapack_zip(&path, wanted, &mut found);
+        }
+    }
+    found
+}
+
+fn scan_datapack_files(
+    pack_root: &Path,
+    dir: &Path,
+    wanted: &std::collections::HashSet<String>,
+    found: &mut std::collections::HashMap<String, (String, Option<String>)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            scan_datapack_files(pack_root, &path, wanted, found);
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(pack_root) else {
+            continue;
+        };
+        let name = relative.to_string_lossy().replace('\\', "/");
+        let Some((id, namespace)) = datapack_advancement_id(&name) else {
+            continue;
+        };
+        if !wanted.contains(&id) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let lang = read_datapack_lang_dir(pack_root, &namespace);
+        if let Some(title) = datapack_title(&value, &lang) {
+            found.insert(id, (title, None));
+        }
+    }
+}
+
+fn scan_datapack_zip(
+    path: &Path,
+    wanted: &std::collections::HashSet<String>,
+    found: &mut std::collections::HashMap<String, (String, Option<String>)>,
+) {
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return;
+    };
+    let mut targets: Vec<(String, String, String)> = Vec::new();
+    let mut namespaces: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+    for index in 0..archive.len() {
+        let Ok(entry) = archive.by_index(index) else {
+            continue;
+        };
+        let Ok(raw) = entry.name() else {
+            continue;
+        };
+        let name = raw.to_string();
+        let Some((id, namespace)) = datapack_advancement_id(&name) else {
+            continue;
+        };
+        if wanted.contains(&id) {
+            namespaces.insert(namespace.clone());
+            targets.push((id, namespace, name));
+        }
+    }
+    let mut langs: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, String>,
+    > = std::collections::HashMap::new();
+    for namespace in namespaces {
+        let lang = read_datapack_lang_zip(&mut archive, &namespace);
+        langs.insert(namespace, lang);
+    }
+    for (id, namespace, name) in targets {
+        let Ok(mut entry) = archive.by_name(&name) else {
+            continue;
+        };
+        let mut text = String::new();
+        if entry.read_to_string(&mut text).is_err() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let lang = langs.get(&namespace).cloned().unwrap_or_default();
+        if let Some(title) = datapack_title(&value, &lang) {
+            found.insert(id, (title, None));
+        }
+    }
+}
+
+fn datapack_advancement_id(path: &str) -> Option<(String, String)> {
+    let mut parts = path.split('/');
+    if parts.next()? != "data" {
+        return None;
+    }
+    let namespace = parts.next()?.to_string();
+    let kind = parts.next()?;
+    if kind != "advancement" && kind != "advancements" {
+        return None;
+    }
+    let rest: Vec<&str> = parts.collect();
+    let last = *rest.last()?;
+    let stem = last.strip_suffix(".json")?;
+    let mut segments: Vec<&str> = rest[..rest.len() - 1].to_vec();
+    segments.push(stem);
+    Some((format!("{namespace}:{}", segments.join("/")), namespace))
+}
+
+fn read_datapack_lang_dir(
+    pack_root: &Path,
+    namespace: &str,
+) -> std::collections::HashMap<String, String> {
+    let mut merged = std::collections::HashMap::new();
+    for locale in ["en_us", "zh_cn"] {
+        let path = pack_root
+            .join("assets")
+            .join(namespace)
+            .join("lang")
+            .join(format!("{locale}.json"));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Ok(map) =
+            serde_json::from_str::<std::collections::HashMap<String, String>>(
+                &text,
+            )
+        {
+            merged.extend(map);
+        }
+    }
+    merged
+}
+
+fn read_datapack_lang_zip(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    namespace: &str,
+) -> std::collections::HashMap<String, String> {
+    let mut merged = std::collections::HashMap::new();
+    for locale in ["en_us", "zh_cn"] {
+        let name = format!("assets/{namespace}/lang/{locale}.json");
+        let Ok(mut entry) = archive.by_name(&name) else {
+            continue;
+        };
+        let mut text = String::new();
+        if entry.read_to_string(&mut text).is_err() {
+            continue;
+        }
+        if let Ok(map) =
+            serde_json::from_str::<std::collections::HashMap<String, String>>(
+                &text,
+            )
+        {
+            merged.extend(map);
+        }
+    }
+    merged
+}
+
+fn datapack_title(
+    value: &serde_json::Value,
+    lang: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let title = value.get("display")?.get("title")?;
+    if let Some(text) = title.as_str() {
+        return Some(text.to_string());
+    }
+    let object = title.as_object()?;
+    if let Some(text) = object.get("text").and_then(|inner| inner.as_str()) {
+        return Some(text.to_string());
+    }
+    if let Some(key) = object.get("translate").and_then(|inner| inner.as_str()) {
+        return Some(lang.get(key).cloned().unwrap_or_else(|| key.to_string()));
+    }
+    None
 }
