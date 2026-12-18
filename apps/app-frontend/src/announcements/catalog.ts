@@ -48,7 +48,8 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
                 {
                     'en-US':
                         'The achievement total now follows the newest installed game version, and unlocks count by each first completion.',
-                    'zh-CN': '成就总数按已安装实例中最新的游戏版本统计，解锁按每个成就的首次完成记录计入。',
+                    'zh-CN':
+                        '成就总数按已安装实例中最新的游戏版本统计，解锁按每个成就的首次完成记录计入。',
                 },
                 {
                     'en-US':
@@ -95,7 +96,8 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
                 {
                     'en-US':
                         'Synced upstream through 1.11.5, including redirected Modrinth fonts and the LogShare layout in short windows.',
-                    'zh-CN': '同步上游至 1.11.5，含 Modrinth 字体重定向与矮窗口下的 LogShare 布局修复。',
+                    'zh-CN':
+                        '同步上游至 1.11.5，含 Modrinth 字体重定向与矮窗口下的 LogShare 布局修复。',
                 },
             ],
         },
