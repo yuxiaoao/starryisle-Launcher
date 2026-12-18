@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use super::instance::get_full_path;
 use super::instance::{
-    WorldSummary, advancement_catalog, list_worlds, world_completed_all_players,
-    world_datapack_advancements,
+    WorldSummary, advancement_catalog, list_worlds,
+    world_completed_all_players, world_datapack_advancements,
 };
 use crate::State;
 use crate::state::instances::adapters::sqlite::playtime;
@@ -453,7 +453,8 @@ pub async fn overview(
 
     let path = history_path(&state);
     let mut history = load_history(&path);
-    for (entry_id, (world_name, completed_at, instance_name)) in &first_unlocks {
+    for (entry_id, (world_name, completed_at, instance_name)) in &first_unlocks
+    {
         let (title, icon_path) = catalog_meta
             .get(entry_id)
             .cloned()
