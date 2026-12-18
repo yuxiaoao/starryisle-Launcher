@@ -64,6 +64,28 @@ fn version_parts(version: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Readable fallback for an advancement the catalogue does not know. Datapack
+/// entries keep their raw id, so show the last path segment as words instead.
+fn fallback_title(id: &str) -> String {
+    let path = id.rsplit_once(':').map_or(id, |(_, path)| path);
+    let leaf = path.rsplit('/').next().unwrap_or(path);
+    let mut title = String::new();
+    for word in leaf.split(['_', '-']).filter(|word| !word.is_empty()) {
+        if !title.is_empty() {
+            title.push(' ');
+        }
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            title.extend(first.to_uppercase());
+            title.push_str(chars.as_str());
+        }
+    }
+    if title.is_empty() {
+        return id.to_string();
+    }
+    title
+}
+
 /// Counts screenshots in the instance folder, including screenshots filed into
 /// subfolders such as `2026-11/`.
 fn count_screenshots(root: &std::path::Path) -> u64 {
@@ -355,7 +377,7 @@ pub async fn overview(
             let (title, icon_path) = catalog_meta
                 .get(&id)
                 .cloned()
-                .unwrap_or_else(|| (id.clone(), None));
+                .unwrap_or_else(|| (fallback_title(&id), None));
             TimelineEntry {
                 id,
                 title,
