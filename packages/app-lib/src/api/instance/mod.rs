@@ -15,6 +15,7 @@ pub use self::advancement_catalog::{AdvancementDef, advancement_catalog};
 pub use self::advancements::{
     CompletedAdvancement, PlayerRef, WorldAdvancements, WorldSummary,
     list_worlds, world_advancements, world_completed_all_players,
+    world_datapack_advancements,
 };
 mod get;
 mod groups;
