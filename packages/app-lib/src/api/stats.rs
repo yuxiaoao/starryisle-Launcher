@@ -2,12 +2,13 @@
 //! first unlock of every achievement across all instances.
 
 use chrono::{Datelike, Local, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use super::instance::get_full_path;
 use super::instance::{
     WorldSummary, advancement_catalog, list_worlds, world_completed_all_players,
+    world_datapack_advancements,
 };
 use crate::State;
 use crate::state::instances::adapters::sqlite::playtime;
@@ -36,6 +37,56 @@ pub struct TimelineEntry {
     pub instance_name: String,
     pub world_name: String,
     pub completed_at: Option<i64>,
+}
+
+/// One achievement's first completion, kept in a small JSON history so deleting
+/// an instance does not erase what it unlocked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedAchievement {
+    id: String,
+    title: String,
+    icon_path: Option<String>,
+    instance_name: String,
+    world_name: String,
+    completed_at: Option<i64>,
+}
+
+fn history_path(state: &State) -> std::path::PathBuf {
+    state
+        .directories
+        .databases_dir()
+        .join("achievement-history.json")
+}
+
+fn load_history(path: &std::path::Path) -> HashMap<String, SavedAchievement> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<SavedAchievement>>(&text)
+    else {
+        return HashMap::new();
+    };
+    entries
+        .into_iter()
+        .map(|entry| (entry.id.clone(), entry))
+        .collect()
+}
+
+fn save_history(
+    path: &std::path::Path,
+    entries: &[SavedAchievement],
+) -> crate::Result<()> {
+    let Some(json) = serde_json::to_string_pretty(entries).ok() else {
+        return Ok(());
+    };
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent)?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, json)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -371,25 +422,95 @@ pub async fn overview(
     }
     let achievement_total = known_ids.len();
 
-    let mut timeline: Vec<TimelineEntry> = first_unlocks
-        .into_iter()
-        .map(|(id, (world_name, completed_at, instance_name))| {
-            let (title, icon_path) = catalog_meta
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| (fallback_title(&id), None));
-            TimelineEntry {
-                id,
-                title,
-                icon_path,
-                instance_name,
-                world_name,
-                completed_at,
+    // Achievements from a map's datapack are not in the vanilla catalogue, so
+    // resolve their titles from the world's datapacks. Every unlock is then
+    // merged into a persistent history, which outlives a deleted instance.
+    let instance_ids: HashMap<String, String> = instance_list
+        .iter()
+        .map(|meta| (meta.instance.name.clone(), meta.instance.id.clone()))
+        .collect();
+    let mut datapack_meta: HashMap<String, (String, Option<String>)> =
+        HashMap::new();
+    let mut pending: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for (entry_id, (world_name, _, instance_name)) in &first_unlocks {
+        if catalog_meta.contains_key(entry_id) {
+            continue;
+        }
+        if let Some(instance_id) = instance_ids.get(instance_name) {
+            pending
+                .entry((instance_id.clone(), world_name.clone()))
+                .or_default()
+                .push(entry_id.clone());
+        }
+    }
+    for ((instance_id, world_name), ids) in pending {
+        let resolved =
+            world_datapack_advancements(&instance_id, &world_name, &ids).await;
+        for (id, entry) in resolved {
+            datapack_meta.entry(id).or_insert(entry);
+        }
+    }
+
+    let path = history_path(&state);
+    let mut history = load_history(&path);
+    for (entry_id, (world_name, completed_at, instance_name)) in &first_unlocks {
+        let (title, icon_path) = catalog_meta
+            .get(entry_id)
+            .cloned()
+            .or_else(|| datapack_meta.get(entry_id).cloned())
+            .unwrap_or_else(|| (fallback_title(entry_id), None));
+        let saved = SavedAchievement {
+            id: entry_id.clone(),
+            title,
+            icon_path,
+            instance_name: instance_name.clone(),
+            world_name: world_name.clone(),
+            completed_at: *completed_at,
+        };
+        let Some(existing) = history.get_mut(entry_id) else {
+            history.insert(entry_id.clone(), saved);
+            continue;
+        };
+        let earlier = match (existing.completed_at, saved.completed_at) {
+            (Some(current), Some(candidate)) => candidate < current,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        if earlier {
+            *existing = saved;
+        } else if existing.title == entry_id.as_str()
+            || existing.title == fallback_title(entry_id)
+        {
+            if let Some((title, icon_path)) = catalog_meta
+                .get(entry_id)
+                .or_else(|| datapack_meta.get(entry_id))
+            {
+                existing.title = title.clone();
+                if icon_path.is_some() {
+                    existing.icon_path = icon_path.clone();
+                }
             }
+        }
+    }
+    let mut saved_entries: Vec<SavedAchievement> =
+        history.into_values().collect();
+    saved_entries
+        .sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
+    if let Err(error) = save_history(&path, &saved_entries) {
+        tracing::warn!("Failed to save the achievement history: {error}");
+    }
+    let timeline: Vec<TimelineEntry> = saved_entries
+        .into_iter()
+        .take(500)
+        .map(|saved| TimelineEntry {
+            id: saved.id,
+            title: saved.title,
+            icon_path: saved.icon_path,
+            instance_name: saved.instance_name,
+            world_name: saved.world_name,
+            completed_at: saved.completed_at,
         })
         .collect();
-    timeline.sort_by(|left, right| right.completed_at.cmp(&left.completed_at));
-    timeline.truncate(500);
 
     let mut years: Vec<i32> = Vec::new();
     if let Ok(Some(first)) = playtime::get_first_play_date(&state.pool).await {
