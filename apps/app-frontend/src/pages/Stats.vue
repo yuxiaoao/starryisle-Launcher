@@ -48,6 +48,7 @@ const messages = defineMessages({
     minutes: { id: 'app.stats.minutes', defaultMessage: '{minutes} min' },
     noPlay: { id: 'app.stats.no-play', defaultMessage: 'No playtime' },
     refresh: { id: 'app.stats.refresh', defaultMessage: 'Refresh' },
+    refreshing: { id: 'app.stats.refreshing', defaultMessage: 'Refreshing…' },
     retry: { id: 'app.stats.retry', defaultMessage: 'Try again' },
     loadError: {
         id: 'app.stats.load-error',
@@ -69,6 +70,7 @@ const messages = defineMessages({
 })
 
 const loading = ref(true)
+const refreshing = ref(false)
 const data = ref<StatsOverview | null>(null)
 const error = ref<string | null>(null)
 const year = ref(new Date().getFullYear())
@@ -83,6 +85,7 @@ async function load(force = false) {
     // whole page for the loading text every few seconds. Only the first load,
     // when nothing is on screen yet, shows it.
     if (!data.value) loading.value = true
+    if (force && data.value) refreshing.value = true
     error.value = null
     try {
         const result = await getStatsOverview(year.value, force)
@@ -97,7 +100,10 @@ async function load(force = false) {
                 : String(cause)
         error.value = message
     } finally {
-        if (sequence === loadSequence) loading.value = false
+        if (sequence === loadSequence) {
+            loading.value = false
+            refreshing.value = false
+        }
     }
 }
 
@@ -294,10 +300,10 @@ onBeforeUnmount(() => {
             <button
                 type="button"
                 class="rounded-lg bg-surface-3 px-3 py-1.5 text-sm text-[var(--color-text-primary)] hover:bg-surface-4"
-                :disabled="loading"
+                :disabled="loading || refreshing"
                 @click="load(true)"
             >
-                {{ formatMessage(messages.refresh) }}
+                {{ refreshing ? formatMessage(messages.refreshing) : formatMessage(messages.refresh) }}
             </button>
         </div>
 
