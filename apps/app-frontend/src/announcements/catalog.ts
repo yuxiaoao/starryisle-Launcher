@@ -53,6 +53,16 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
                 },
                 {
                     'en-US':
+                        'Achievement history survives deleting an instance, and datapack achievements show their real titles.',
+                    'zh-CN': '成就历史在删除实例后仍保留，数据包成就显示真实标题。',
+                },
+                {
+                    'en-US':
+                        'The statistics page no longer flashes while achievement icons load in the background.',
+                    'zh-CN': '统计页在后台加载成就图标时不再闪烁。',
+                },
+                {
+                    'en-US':
                         'Synced upstream 1.11.6: stalled download retries, CurseForge redirects, Windows GPU and uninstall fixes, and the calendar outline.',
                     'zh-CN':
                         '同步上游 1.11.6：下载重试、CurseForge 重定向、Windows GPU 与卸载修复、日历描边等。',
