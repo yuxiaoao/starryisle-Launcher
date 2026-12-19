@@ -303,7 +303,11 @@ onBeforeUnmount(() => {
                 :disabled="loading || refreshing"
                 @click="load(true)"
             >
-                {{ refreshing ? formatMessage(messages.refreshing) : formatMessage(messages.refresh) }}
+                {{
+                    refreshing
+                        ? formatMessage(messages.refreshing)
+                        : formatMessage(messages.refresh)
+                }}
             </button>
         </div>
 
